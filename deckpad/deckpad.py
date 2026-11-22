@@ -1,0 +1,1115 @@
+#!/usr/bin/env python3
+"""DeckPad: use a Steam Deck as a wired USB gamepad for a PC.
+
+The Deck's USB-C port is switched into USB *device* mode and presents itself
+to the PC as an Xbox 360 controller (XInput). Windows drives it with its own
+built-in driver, so the PC needs no software, and browsers / Xbox Cloud Gaming
+see a normal Xbox controller.
+
+If Windows will not accept the Xbox 360 mode, ``--mode hid`` presents a
+generic USB HID gamepad instead (what DeckJoy did).
+
+Input is read from the gamepad Steam Input exposes on the Deck, so Steam's
+controller layouts and remapping still apply. Everything uses only the Python
+standard library, so there is nothing to install on SteamOS.
+
+Commands (most need root):
+    check      diagnose USB device mode, kernel support and gamepads
+    test       print the buttons/sticks DeckPad reads (no USB needed)
+    run        start the USB gamepad (Ctrl+C or closing the game stops it)
+    install    copy DeckPad to /etc/deckpad and allow password-less start
+    uninstall  remove what install added
+"""
+
+import argparse
+import errno
+import fcntl
+import glob
+import os
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+VERSION = "1.0.0"
+
+# --------------------------------------------------------------------------
+# Linux evdev
+# --------------------------------------------------------------------------
+
+EV_SYN, EV_KEY, EV_ABS, EV_FF = 0x00, 0x01, 0x03, 0x15
+SYN_REPORT, SYN_DROPPED = 0, 3
+FF_RUMBLE = 0x50
+
+INPUT_EVENT = struct.Struct("llHHi")  # struct input_event (64-bit)
+
+BTN_SOUTH, BTN_EAST, BTN_C, BTN_NORTH, BTN_WEST = 0x130, 0x131, 0x132, 0x133, 0x134
+BTN_TL, BTN_TR, BTN_TL2, BTN_TR2 = 0x136, 0x137, 0x138, 0x139
+BTN_SELECT, BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR = 0x13A, 0x13B, 0x13C, 0x13D, 0x13E
+BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT = 0x220, 0x221, 0x222, 0x223
+
+ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ = 0x00, 0x01, 0x02, 0x03, 0x04, 0x05
+ABS_HAT0X, ABS_HAT0Y, ABS_HAT2X, ABS_HAT2Y = 0x10, 0x11, 0x14, 0x15
+
+KEY_BYTES = 0x300 // 8  # KEY_MAX + 1 bits
+ABS_BYTES = 0x40 // 8
+
+
+def _ioc(direction, nr, size):
+    return (direction << 30) | (size << 16) | (ord("E") << 8) | nr
+
+
+def EVIOCGNAME(length=256):
+    return _ioc(2, 0x06, length)
+
+
+EVIOCGID = _ioc(2, 0x02, 8)
+
+
+def EVIOCGBIT(ev, length):
+    return _ioc(2, 0x20 + ev, length)
+
+
+def EVIOCGKEY(length):
+    return _ioc(2, 0x18, length)
+
+
+def EVIOCGABS(code):
+    return _ioc(2, 0x40 + code, 24)
+
+
+FF_EFFECT = struct.Struct("<HhHHHHH2xHH28x")  # struct ff_effect, rumble variant
+EVIOCSFF = _ioc(1, 0x80, FF_EFFECT.size)
+
+
+def _bit(bits, n):
+    return n // 8 < len(bits) and bool(bits[n // 8] & (1 << (n % 8)))
+
+
+# --------------------------------------------------------------------------
+# Gamepad state, XInput layout
+# --------------------------------------------------------------------------
+
+XB_UP, XB_DOWN, XB_LEFT, XB_RIGHT = 0x0001, 0x0002, 0x0004, 0x0008
+XB_START, XB_BACK, XB_LS, XB_RS = 0x0010, 0x0020, 0x0040, 0x0080
+XB_LB, XB_RB, XB_GUIDE = 0x0100, 0x0200, 0x0400
+XB_A, XB_B, XB_X, XB_Y = 0x1000, 0x2000, 0x4000, 0x8000
+
+BUTTON_NAMES = [
+    (XB_A, "A"), (XB_B, "B"), (XB_X, "X"), (XB_Y, "Y"),
+    (XB_LB, "LB"), (XB_RB, "RB"), (XB_BACK, "View"), (XB_START, "Menu"),
+    (XB_GUIDE, "Guide"), (XB_LS, "L3"), (XB_RS, "R3"),
+    (XB_UP, "Up"), (XB_DOWN, "Down"), (XB_LEFT, "Left"), (XB_RIGHT, "Right"),
+]
+
+# Steam's virtual pad uses the Linux xpad codes: the X button is BTN_X
+# (== BTN_NORTH, 0x133) and Y is BTN_Y (== BTN_WEST, 0x134).
+KEY_MAP = {
+    BTN_SOUTH: XB_A, BTN_EAST: XB_B, BTN_NORTH: XB_X, BTN_WEST: XB_Y,
+    BTN_TL: XB_LB, BTN_TR: XB_RB, BTN_SELECT: XB_BACK, BTN_START: XB_START,
+    BTN_MODE: XB_GUIDE, BTN_THUMBL: XB_LS, BTN_THUMBR: XB_RS,
+    BTN_DPAD_UP: XB_UP, BTN_DPAD_DOWN: XB_DOWN,
+    BTN_DPAD_LEFT: XB_LEFT, BTN_DPAD_RIGHT: XB_RIGHT,
+}
+TRACKED_KEYS = set(KEY_MAP) | {BTN_TL2, BTN_TR2}
+LT_AXES = (ABS_Z, ABS_HAT2Y)   # xpad / Steam virtual pad, then hid-steam
+RT_AXES = (ABS_RZ, ABS_HAT2X)
+TRACKED_ABS = {ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_HAT0X, ABS_HAT0Y} | set(LT_AXES) | set(RT_AXES)
+
+NEUTRAL = (0, 0, 0, 0, 0, 0, 0)  # buttons, lt, rt, lx, ly, rx, ry
+
+
+def _clamp(v, lo, hi):
+    return lo if v < lo else hi if v > hi else v
+
+
+class Mapper:
+    """Turns evdev key/axis values into an XInput state tuple."""
+
+    def __init__(self, absinfo, swap_xy=False):
+        self.absinfo = absinfo  # code -> (min, max)
+        self.keys = {}
+        self.abs = {}
+        self.key_map = dict(KEY_MAP)
+        if swap_xy:
+            self.key_map[BTN_NORTH], self.key_map[BTN_WEST] = XB_Y, XB_X
+
+    def _stick(self, code, invert=False):
+        lo, hi = self.absinfo.get(code, (-32768, 32767))
+        if hi <= lo:
+            return 0
+        v = self.abs.get(code, 0 if lo <= 0 <= hi else (lo + hi) // 2)
+        n = (v - lo) * 65535 // (hi - lo) - 32768
+        if invert:
+            n = -n
+        return _clamp(n, -32768, 32767)
+
+    def _trigger(self, axes, button):
+        for code in axes:
+            if code in self.absinfo:
+                lo, hi = self.absinfo[code]
+                if hi > lo:
+                    v = self.abs.get(code, lo)
+                    return _clamp((v - lo) * 255 // (hi - lo), 0, 255)
+        return 255 if self.keys.get(button) else 0
+
+    def state(self):
+        b = 0
+        for code, bit in self.key_map.items():
+            if self.keys.get(code):
+                b |= bit
+        hx, hy = self.abs.get(ABS_HAT0X, 0), self.abs.get(ABS_HAT0Y, 0)
+        if hx < 0:
+            b |= XB_LEFT
+        elif hx > 0:
+            b |= XB_RIGHT
+        if hy < 0:
+            b |= XB_UP
+        elif hy > 0:
+            b |= XB_DOWN
+        return (
+            b,
+            self._trigger(LT_AXES, BTN_TL2),
+            self._trigger(RT_AXES, BTN_TR2),
+            self._stick(ABS_X),
+            self._stick(ABS_Y, invert=True),   # XInput: up is positive
+            self._stick(ABS_RX),
+            self._stick(ABS_RY, invert=True),
+        )
+
+
+def describe_state(st):
+    b, lt, rt, lx, ly, rx, ry = st
+    names = [n for bit, n in BUTTON_NAMES if b & bit] or ["-"]
+    return "buttons: %-28s LT %3d RT %3d  L(%6d,%6d) R(%6d,%6d)" % (
+        " ".join(names), lt, rt, lx, ly, rx, ry)
+
+
+# --------------------------------------------------------------------------
+# Reading gamepads on the Deck
+# --------------------------------------------------------------------------
+
+STEAM_VID = 0x28DE
+STEAM_VIRTUAL_PID = 0x11FF
+STEAM_DECK_PID = 0x1205
+
+
+def pad_score(name, vendor, product):
+    """Higher is better. Prefer the pad Steam Input feeds."""
+    if vendor == STEAM_VID and product == STEAM_VIRTUAL_PID:
+        return 100
+    lname = name.lower()
+    if "steam virtual gamepad" in lname or "x-box 360 pad" in lname:
+        return 80
+    if vendor == STEAM_VID and product == STEAM_DECK_PID:
+        return 50
+    return 10
+
+
+class Pad:
+    def __init__(self, path, swap_xy=False):
+        self.path = path
+        try:
+            self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+            self.writable = True
+        except PermissionError:
+            self.fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            self.writable = False
+        try:
+            buf = bytearray(256)
+            fcntl.ioctl(self.fd, EVIOCGNAME(256), buf, True)
+            self.name = bytes(buf).split(b"\0", 1)[0].decode("utf-8", "replace")
+            buf = bytearray(8)
+            fcntl.ioctl(self.fd, EVIOCGID, buf, True)
+            _, self.vendor, self.product, _ = struct.unpack("HHHH", buf)
+            evbits = self._bits(0, 4)
+            keybits = self._bits(EV_KEY, KEY_BYTES)
+            absbits = self._bits(EV_ABS, ABS_BYTES)
+        except OSError:
+            self.close()
+            raise
+        self.is_gamepad = _bit(keybits, BTN_SOUTH) and _bit(absbits, ABS_X)
+        self.has_ff = _bit(evbits, EV_FF) and self.writable
+        self.score = pad_score(self.name, self.vendor, self.product)
+        self.abs_codes = [c for c in TRACKED_ABS if _bit(absbits, c)]
+        absinfo = {}
+        for code in self.abs_codes:
+            info = self._absinfo(code)
+            absinfo[code] = (info[1], info[2])
+        self.mapper = Mapper(absinfo, swap_xy)
+        self.dropped = False
+        self.ff_id = -1
+        self.resync()
+
+    def _bits(self, ev, length):
+        buf = bytearray(length)
+        fcntl.ioctl(self.fd, EVIOCGBIT(ev, length), buf, True)
+        return bytes(buf)
+
+    def _absinfo(self, code):
+        buf = bytearray(24)
+        fcntl.ioctl(self.fd, EVIOCGABS(code), buf, True)
+        return struct.unpack("6i", buf)  # value, min, max, fuzz, flat, res
+
+    def resync(self):
+        buf = bytearray(KEY_BYTES)
+        fcntl.ioctl(self.fd, EVIOCGKEY(KEY_BYTES), buf, True)
+        for code in TRACKED_KEYS:
+            self.mapper.keys[code] = _bit(buf, code)
+        for code in self.abs_codes:
+            self.mapper.abs[code] = self._absinfo(code)[0]
+
+    def fileno(self):
+        return self.fd
+
+    def read(self):
+        """Drain pending events. True if a tracked input changed."""
+        changed = False
+        while True:
+            try:
+                data = os.read(self.fd, INPUT_EVENT.size * 64)
+            except BlockingIOError:
+                return changed
+            if not data:
+                return changed
+            for off in range(0, len(data) - INPUT_EVENT.size + 1, INPUT_EVENT.size):
+                _, _, etype, code, value = INPUT_EVENT.unpack_from(data, off)
+                if etype == EV_SYN:
+                    if code == SYN_DROPPED:
+                        self.dropped = True
+                    elif code == SYN_REPORT and self.dropped:
+                        self.dropped = False
+                        self.resync()
+                        changed = True
+                elif self.dropped:
+                    continue
+                elif etype == EV_KEY and code in TRACKED_KEYS:
+                    self.mapper.keys[code] = value != 0
+                    changed = True
+                elif etype == EV_ABS and code in TRACKED_ABS:
+                    self.mapper.abs[code] = value
+                    changed = True
+
+    def rumble(self, strong, weak):
+        """strong/weak 0-255. Blocks while Steam handles the effect."""
+        if not self.has_ff:
+            return
+        if strong == 0 and weak == 0:
+            if self.ff_id >= 0:
+                os.write(self.fd, INPUT_EVENT.pack(0, 0, EV_FF, self.ff_id, 0))
+            return
+        buf = bytearray(FF_EFFECT.pack(FF_RUMBLE, self.ff_id, 0, 0, 0, 0xFFFF, 0,
+                                       strong * 257, weak * 257))
+        fcntl.ioctl(self.fd, EVIOCSFF, buf, True)
+        self.ff_id = struct.unpack_from("<h", buf, 2)[0]
+        os.write(self.fd, INPUT_EVENT.pack(0, 0, EV_FF, self.ff_id, 1))
+
+    def close(self):
+        if self.fd >= 0:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = -1
+
+
+def scan_pads(known, swap_xy=False):
+    """Open gamepads not in ``known`` (path -> Pad). Returns new pads."""
+    found = []
+    for path in sorted(glob.glob("/dev/input/event*")):
+        if path in known:
+            continue
+        try:
+            pad = Pad(path, swap_xy)
+        except OSError:
+            continue
+        if pad.is_gamepad:
+            found.append(pad)
+        else:
+            pad.close()
+    return found
+
+
+class PadReader:
+    """Follows every gamepad; the one used most recently drives the output."""
+
+    def __init__(self, swap_xy=False, verbose=True):
+        self.swap_xy = swap_xy
+        self.verbose = verbose
+        self.pads = {}
+        self.active = None
+        self.last_scan = 0.0
+
+    def log(self, msg):
+        if self.verbose:
+            print(msg, flush=True)
+
+    def rescan(self):
+        self.last_scan = time.monotonic()
+        for pad in scan_pads(self.pads, self.swap_xy):
+            self.pads[pad.path] = pad
+            self.log("gamepad: %s (%04x:%04x, %s)%s" % (
+                pad.name, pad.vendor, pad.product, pad.path,
+                "" if pad.score >= 80 else "  [not Steam Input]"))
+            if self.active is None or pad.score > self.active.score:
+                self.active = pad
+
+    def drop(self, pad):
+        self.log("gamepad gone: %s (%s)" % (pad.name, pad.path))
+        pad.close()
+        self.pads.pop(pad.path, None)
+        if self.active is pad:
+            self.active = max(self.pads.values(), key=lambda p: p.score, default=None)
+
+    def wait(self, timeout=1.0):
+        """Wait for input. Returns the current state, or None if unchanged."""
+        if time.monotonic() - self.last_scan > 2.0:
+            self.rescan()
+        pads = list(self.pads.values())
+        if not pads:
+            time.sleep(min(timeout, 0.5))
+            return None
+        try:
+            ready, _, _ = select.select(pads, [], [], timeout)
+        except (OSError, ValueError):
+            ready = pads
+        changed = False
+        for pad in ready:
+            try:
+                if pad.read():
+                    changed = True
+                    self.active = pad
+            except OSError:
+                self.drop(pad)
+                changed = True
+        if not changed:
+            return None
+        return self.active.mapper.state() if self.active else NEUTRAL
+
+    def close(self):
+        for pad in list(self.pads.values()):
+            pad.close()
+        self.pads.clear()
+        self.active = None
+
+
+class Rumbler(threading.Thread):
+    """Applies rumble on the Deck without ever blocking input."""
+
+    def __init__(self, reader):
+        super().__init__(daemon=True)
+        self.reader = reader
+        self.cond = threading.Condition()
+        self.pending = None
+
+    def set(self, strong, weak):
+        with self.cond:
+            self.pending = (strong, weak)
+            self.cond.notify()
+
+    def run(self):
+        while True:
+            with self.cond:
+                while self.pending is None:
+                    self.cond.wait()
+                strong, weak = self.pending
+                self.pending = None
+            pad = self.reader.active
+            if pad is not None:
+                try:
+                    pad.rumble(strong, weak)
+                except OSError:
+                    pass
+
+
+# --------------------------------------------------------------------------
+# USB reports and descriptors
+# --------------------------------------------------------------------------
+
+XINPUT_REPORT = struct.Struct("<BBHBBhhhh6x")  # 20 bytes
+
+
+def pack_xinput(st):
+    b, lt, rt, lx, ly, rx, ry = st
+    return XINPUT_REPORT.pack(0x00, 0x14, b, lt, rt, lx, ly, rx, ry)
+
+
+def parse_xinput_out(data):
+    """Rumble command from the host -> (strong, weak), else None."""
+    if len(data) >= 5 and data[0] == 0x00 and data[1] >= 0x08:
+        return data[3], data[4]
+    return None
+
+
+FFS_DESC_MAGIC_V2, FFS_STRINGS_MAGIC = 3, 2
+FFS_HAS_FS_DESC, FFS_HAS_HS_DESC = 1, 2
+
+# Undocumented class descriptor real Xbox 360 pads carry. Some kernels reject
+# it in FunctionFS; Windows works without it, so it is optional.
+XINPUT_EXTRA_DESC = bytes([0x11, 0x21, 0x00, 0x01, 0x01, 0x25, 0x81, 0x14, 0x00,
+                           0x00, 0x00, 0x00, 0x13, 0x02, 0x08, 0x00, 0x00])
+
+
+def xinput_descriptors(with_extra=True):
+    iface = struct.pack("<9B", 9, 4, 0, 0, 2, 0xFF, 0x5D, 0x01, 0)
+
+    def ep(addr, interval):
+        return struct.pack("<BBBBHB", 7, 5, addr, 0x03, 32, interval)
+
+    extra = [XINPUT_EXTRA_DESC] if with_extra else []
+    # IN polled every 1 ms (full speed: 1 frame, high speed: 2^(4-1) microframes)
+    fs = [iface] + extra + [ep(0x81, 1), ep(0x02, 8)]
+    hs = [iface] + extra + [ep(0x81, 4), ep(0x02, 8)]
+    body = b"".join(fs) + b"".join(hs)
+    header = struct.pack("<5I", FFS_DESC_MAGIC_V2, 20 + len(body),
+                         FFS_HAS_FS_DESC | FFS_HAS_HS_DESC, len(fs), len(hs))
+    return header + body
+
+
+def ffs_strings():
+    return struct.pack("<4I", FFS_STRINGS_MAGIC, 16, 0, 0)
+
+
+FFS_EVENT = struct.Struct("<BBHHHB3x")  # struct usb_functionfs_event
+FFS_BIND, FFS_UNBIND, FFS_ENABLE, FFS_DISABLE, FFS_SETUP, FFS_SUSPEND, FFS_RESUME = range(7)
+
+# Generic HID gamepad: 16 buttons, hat, 4 x 16-bit sticks, 2 x 8-bit triggers.
+HID_REPORT_DESC = bytes([
+    0x05, 0x01, 0x09, 0x05, 0xA1, 0x01,             # Generic Desktop, Gamepad
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x10,             # Buttons 1-16
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x10, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07,  # Hat switch 0-7
+    0x35, 0x00, 0x46, 0x3B, 0x01, 0x65, 0x14,
+    0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
+    0x65, 0x00, 0x75, 0x04, 0x95, 0x01, 0x81, 0x03,  # padding
+    0x09, 0x30, 0x09, 0x31, 0x09, 0x33, 0x09, 0x34,  # X Y Rx Ry
+    0x16, 0x00, 0x80, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x04, 0x81, 0x02,
+    0x09, 0x32, 0x09, 0x35, 0x15, 0x00, 0x26, 0xFF, 0x00,  # Z Rz (triggers)
+    0x75, 0x08, 0x95, 0x02, 0x81, 0x02,
+    0xC0,
+])
+HID_REPORT = struct.Struct("<HBhhhhBB")  # 13 bytes
+HID_BUTTON_ORDER = [XB_A, XB_B, XB_X, XB_Y, XB_LB, XB_RB, XB_BACK, XB_START,
+                    XB_LS, XB_RS, XB_GUIDE]
+HAT = {(0, -1): 0, (1, -1): 1, (1, 0): 2, (1, 1): 3, (0, 1): 4,
+       (-1, 1): 5, (-1, 0): 6, (-1, -1): 7}
+
+
+def pack_hid(st):
+    b, lt, rt, lx, ly, rx, ry = st
+    buttons = 0
+    for i, bit in enumerate(HID_BUTTON_ORDER):
+        if b & bit:
+            buttons |= 1 << i
+    hx = (1 if b & XB_RIGHT else 0) - (1 if b & XB_LEFT else 0)
+    hy = (1 if b & XB_DOWN else 0) - (1 if b & XB_UP else 0)
+    hat = HAT.get((hx, hy), 8)  # 8 = centred (null)
+    # HID convention: Y grows downwards, so undo the XInput inversion
+    return HID_REPORT.pack(buttons, hat, lx, _clamp(-ly, -32768, 32767),
+                           rx, _clamp(-ry, -32768, 32767), lt, rt)
+
+
+# --------------------------------------------------------------------------
+# USB gadget (configfs)
+# --------------------------------------------------------------------------
+
+CONFIGFS = "/sys/kernel/config"
+GADGET = CONFIGFS + "/usb_gadget/deckpad"
+FFS_NAME = "deckpad"
+FFS_MOUNT = "/run/deckpad-ffs"
+BIOS_HINT = (
+    "The Deck's USB port is not in device mode. Turn on USB device mode in the BIOS:\n"
+    "  power off, hold Volume Up + press Power -> Setup Utility -> Advanced ->\n"
+    "  USB Configuration -> USB Dual Role Device -> DRD. Save and reboot.\n"
+    "Then connect the Deck to the PC with a USB cable and try again.")
+
+
+class SetupError(Exception):
+    pass
+
+
+def _write(path, value):
+    with open(path, "w") as f:
+        f.write(value)
+
+
+def _read(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def modprobe(name):
+    try:
+        subprocess.run(["modprobe", name], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=False)
+    except OSError:
+        pass
+
+
+def list_udcs():
+    try:
+        return sorted(os.listdir("/sys/class/udc"))
+    except OSError:
+        return []
+
+
+def role_switches():
+    out = []
+    for path in sorted(glob.glob("/sys/class/usb_role/*/role")):
+        out.append((path, _read(path, "?")))
+    return out
+
+
+def ensure_configfs():
+    modprobe("libcomposite")
+    if not os.path.isdir(CONFIGFS + "/usb_gadget"):
+        if not os.path.ismount(CONFIGFS):
+            subprocess.run(["mount", "-t", "configfs", "none", CONFIGFS], check=False)
+    if not os.path.isdir(CONFIGFS + "/usb_gadget"):
+        raise SetupError("This kernel has no USB gadget support (libcomposite / configfs).")
+
+
+def find_udc(wanted, restore):
+    """Find the USB device controller, switching the port role if needed."""
+    udcs = list_udcs()
+    if not udcs:
+        for path, role in role_switches():
+            if role != "device":
+                try:
+                    _write(path, "device")
+                    restore.append((path, role))
+                except OSError:
+                    pass
+        deadline = time.monotonic() + 3
+        while not udcs and time.monotonic() < deadline:
+            time.sleep(0.2)
+            udcs = list_udcs()
+    if not udcs:
+        raise SetupError(BIOS_HINT)
+    if wanted:
+        if wanted not in udcs:
+            raise SetupError("USB controller %r not found (have: %s)" % (wanted, ", ".join(udcs)))
+        return wanted
+    return udcs[0]
+
+
+def unbind_gadget():
+    if os.path.isdir(GADGET):
+        try:
+            _write(GADGET + "/UDC", "\n")
+        except OSError:
+            pass
+
+
+def remove_gadget():
+    unbind_gadget()
+    if os.path.isdir(GADGET):
+        for cfg in glob.glob(GADGET + "/configs/*"):
+            for entry in os.listdir(cfg):
+                if os.path.islink(os.path.join(cfg, entry)):
+                    os.unlink(os.path.join(cfg, entry))
+            for d in glob.glob(cfg + "/strings/*"):
+                os.rmdir(d)
+    if os.path.ismount(FFS_MOUNT):
+        if subprocess.run(["umount", FFS_MOUNT], stderr=subprocess.DEVNULL).returncode:
+            subprocess.run(["umount", "-l", FFS_MOUNT], check=False)
+    if os.path.isdir(GADGET):
+        for d in glob.glob(GADGET + "/configs/*") + glob.glob(GADGET + "/functions/*") \
+                + glob.glob(GADGET + "/strings/*"):
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass
+        try:
+            os.rmdir(GADGET)
+        except OSError:
+            pass
+    try:
+        os.rmdir(FFS_MOUNT)
+    except OSError:
+        pass
+
+
+def create_gadget(mode):
+    """Create the gadget skeleton and its function. Returns the function dir."""
+    os.makedirs(GADGET)
+    if mode == "xinput":
+        # Microsoft Xbox 360 Controller IDs: Windows loads its built-in driver.
+        ids = {"idVendor": "0x045e", "idProduct": "0x028e", "bcdDevice": "0x0114",
+               "bDeviceClass": "0xff", "bDeviceSubClass": "0xff", "bDeviceProtocol": "0xff"}
+        product = "Controller"
+    else:
+        ids = {"idVendor": "0x1209", "idProduct": "0x0d3c", "bcdDevice": "0x0100",
+               "bDeviceClass": "0x00", "bDeviceSubClass": "0x00", "bDeviceProtocol": "0x00"}
+        product = "DeckPad Gamepad"
+    ids["bcdUSB"] = "0x0200"
+    for k, v in ids.items():
+        _write("%s/%s" % (GADGET, k), v)
+    try:
+        _write(GADGET + "/max_speed", "full-speed")  # what a real pad is
+    except OSError:
+        pass
+    os.makedirs(GADGET + "/strings/0x409")
+    _write(GADGET + "/strings/0x409/manufacturer", "DeckPad")
+    _write(GADGET + "/strings/0x409/product", product)
+    _write(GADGET + "/strings/0x409/serialnumber", "DECKPAD0001")
+    os.makedirs(GADGET + "/configs/c.1/strings/0x409")
+    _write(GADGET + "/configs/c.1/MaxPower", "500")
+    _write(GADGET + "/configs/c.1/bmAttributes", "0xa0")
+    _write(GADGET + "/configs/c.1/strings/0x409/configuration", "DeckPad")
+
+    if mode == "xinput":
+        modprobe("usb_f_fs")
+        func = GADGET + "/functions/ffs." + FFS_NAME
+    else:
+        modprobe("usb_f_hid")
+        func = GADGET + "/functions/hid.usb0"
+    try:
+        os.makedirs(func)
+    except OSError as e:
+        missing = "usb_f_fs (FunctionFS)" if mode == "xinput" else "usb_f_hid"
+        raise SetupError("The kernel lacks %s: %s" % (missing, e))
+    if mode == "hid":
+        _write(func + "/protocol", "0")
+        _write(func + "/subclass", "0")
+        _write(func + "/report_length", str(HID_REPORT.size))
+        with open(func + "/report_desc", "wb") as f:
+            f.write(HID_REPORT_DESC)
+    os.symlink(func, GADGET + "/configs/c.1/" + os.path.basename(func))
+    return func
+
+
+class Sink:
+    """Sends the newest state to the host whenever it changes."""
+
+    name = "?"
+
+    def __init__(self):
+        self.cond = threading.Condition()
+        self.latest = NEUTRAL
+        self.enabled = False
+        self.generation = 0
+        self.stopped = False
+        self.on_rumble = None
+
+    def push(self, st):
+        with self.cond:
+            if st != self.latest:
+                self.latest = st
+                self.cond.notify_all()
+
+    def set_enabled(self, on):
+        with self.cond:
+            if on and not self.enabled:
+                self.generation += 1
+            self.enabled = on
+            self.cond.notify_all()
+
+    def _writer(self, fd, pack):
+        sent, sent_gen = None, -1
+        while True:
+            with self.cond:
+                while not self.stopped and not (
+                        self.enabled and (self.latest != sent or self.generation != sent_gen)):
+                    self.cond.wait(0.5)
+                if self.stopped:
+                    return
+                st, gen = self.latest, self.generation
+            try:
+                os.write(fd, pack(st))
+                sent, sent_gen = st, gen
+            except OSError as e:
+                if e.errno == errno.EBADF:
+                    return
+                # host unplugged / not configured: wait for it to come back
+                self.on_write_error()
+                time.sleep(0.05)
+
+    def on_write_error(self):
+        pass
+
+    def stop(self):
+        with self.cond:
+            self.stopped = True
+            self.cond.notify_all()
+
+
+class XInputSink(Sink):
+    name = "Xbox 360 controller"
+
+    def __init__(self, with_extra):
+        super().__init__()
+        self.fds = []
+        self.ep0 = os.open(FFS_MOUNT + "/ep0", os.O_RDWR)
+        self.fds.append(self.ep0)
+        os.write(self.ep0, xinput_descriptors(with_extra))
+        os.write(self.ep0, ffs_strings())
+        self.ep_in = os.open(FFS_MOUNT + "/ep1", os.O_RDWR)
+        self.ep_out = os.open(FFS_MOUNT + "/ep2", os.O_RDWR)
+        self.fds += [self.ep_in, self.ep_out]
+
+    def start(self):
+        for target in (self._ep0_loop, self._out_loop,
+                       lambda: self._writer(self.ep_in, pack_xinput)):
+            threading.Thread(target=target, daemon=True).start()
+
+    def on_write_error(self):
+        # A failed write means the host is gone; ENABLE will bring it back.
+        pass
+
+    def _ep0_loop(self):
+        while not self.stopped:
+            try:
+                data = os.read(self.ep0, FFS_EVENT.size * 4)
+            except OSError:
+                if self.stopped:
+                    return
+                time.sleep(0.1)
+                continue
+            for off in range(0, len(data) - FFS_EVENT.size + 1, FFS_EVENT.size):
+                rtype, req, value, index, length, etype = FFS_EVENT.unpack_from(data, off)
+                if etype == FFS_ENABLE:
+                    print("PC connected: Windows sees an Xbox 360 controller.", flush=True)
+                    self.set_enabled(True)
+                elif etype in (FFS_DISABLE, FFS_UNBIND):
+                    if self.enabled:
+                        print("PC disconnected.", flush=True)
+                    self.set_enabled(False)
+                elif etype == FFS_SETUP:
+                    self._setup(rtype, length)
+
+    def _setup(self, rtype, length):
+        # Class/vendor control requests to our interface. Windows asks for a
+        # few vendor ones; answering with zeros satisfies it.
+        try:
+            if rtype & 0x80:
+                os.write(self.ep0, bytes(length))
+            else:
+                os.read(self.ep0, length)
+        except OSError:
+            pass
+
+    def _out_loop(self):
+        while not self.stopped:
+            try:
+                data = os.read(self.ep_out, 64)
+            except OSError:
+                if self.stopped:
+                    return
+                time.sleep(0.1)
+                continue
+            rumble = parse_xinput_out(data)
+            if rumble is not None and self.on_rumble:
+                self.on_rumble(*rumble)
+
+    def close(self):
+        self.stop()
+        for fd in self.fds:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self.fds = []
+
+
+class HidSink(Sink):
+    name = "generic HID gamepad"
+
+    def __init__(self, func):
+        super().__init__()
+        self.fd = os.open(self._hidg_path(func), os.O_RDWR)
+
+    @staticmethod
+    def _hidg_path(func):
+        dev = _read(func + "/dev")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            for path in glob.glob("/dev/hidg*"):
+                try:
+                    rdev = os.stat(path).st_rdev
+                except OSError:
+                    continue
+                if not dev or "%d:%d" % (os.major(rdev), os.minor(rdev)) == dev:
+                    return path
+            time.sleep(0.1)
+        raise SetupError("HID gadget device /dev/hidgN did not appear.")
+
+    def start(self):
+        # hidg has no connect event; writes fail until the PC configures us.
+        self.enabled = True
+        threading.Thread(target=self._writer, args=(self.fd, pack_hid), daemon=True).start()
+
+    def on_write_error(self):
+        with self.cond:
+            self.generation += 1  # resend once the host is back
+
+    def close(self):
+        self.stop()
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+
+def start_usb(mode, udc_wanted, restore):
+    """Bring up the gadget. Returns a started Sink."""
+    ensure_configfs()
+    udc = find_udc(udc_wanted, restore)
+    attempts = []
+    if mode in ("auto", "xinput"):
+        attempts += [("xinput", True), ("xinput", False)]
+    if mode in ("auto", "hid"):
+        attempts.append(("hid", False))
+    last_error = None
+    for kind, extra in attempts:
+        remove_gadget()
+        sink = None
+        try:
+            func = create_gadget(kind)
+            if kind == "xinput":
+                os.makedirs(FFS_MOUNT, exist_ok=True)
+                subprocess.run(["mount", "-t", "functionfs", FFS_NAME, FFS_MOUNT], check=True)
+                sink = XInputSink(extra)
+            _write(GADGET + "/UDC", udc)
+            if kind == "hid":
+                sink = HidSink(func)
+            sink.start()
+            print("USB gadget up on %s as a %s." % (udc, sink.name), flush=True)
+            return sink
+        except (OSError, SetupError, subprocess.CalledProcessError) as e:
+            last_error = e
+            if sink is not None:
+                sink.stop()
+                unbind_gadget()
+                sink.close()
+            if isinstance(e, SetupError) and "lacks" in str(e) and kind == "xinput":
+                print("Xbox 360 mode unavailable: %s" % e, flush=True)
+            elif not (kind == "xinput" and extra):
+                print("%s mode failed: %s" % (kind, e), flush=True)
+    remove_gadget()
+    raise SetupError("Could not start the USB gadget: %s" % last_error)
+
+
+def restore_roles(restore):
+    for path, role in reversed(restore):
+        try:
+            _write(path, role)
+        except OSError:
+            pass
+    restore.clear()
+
+
+# --------------------------------------------------------------------------
+# Commands
+# --------------------------------------------------------------------------
+
+def need_root():
+    if os.geteuid() != 0:
+        sys.exit("This needs root. Run it with sudo.")
+
+
+class _Exit(Exception):
+    pass
+
+
+def _on_signal(signum, frame):
+    raise _Exit()
+
+
+def cmd_run(args):
+    need_root()
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(s, _on_signal)
+    restore = []
+    sink = None
+    reader = PadReader(swap_xy=args.swap_xy)
+    try:
+        sink = start_usb(args.mode, args.udc, restore)
+        if not args.no_rumble:
+            rumbler = Rumbler(reader)
+            rumbler.start()
+            sink.on_rumble = rumbler.set
+        reader.rescan()
+        if not reader.pads:
+            print("Waiting for a gamepad... (launch DeckPad from Game Mode so "
+                  "Steam Input is active)", flush=True)
+        print("Running. Close this game (or press Ctrl+C) to give the USB port back.",
+              flush=True)
+        while True:
+            st = reader.wait(1.0)
+            if st is not None:
+                sink.push(st)
+                if args.verbose:
+                    print(describe_state(st), flush=True)
+    except SetupError as e:
+        print("ERROR: %s" % e, file=sys.stderr, flush=True)
+        return 1
+    except _Exit:
+        pass
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        if sink is not None:
+            sink.push(NEUTRAL)        # release everything before leaving
+            time.sleep(0.05)
+            sink.stop()
+        unbind_gadget()               # wakes the threads blocked on USB
+        if sink is not None:
+            sink.close()
+        remove_gadget()
+        restore_roles(restore)
+        reader.close()
+        print("Stopped. USB port is back to normal.", flush=True)
+    return 0
+
+
+def cmd_test(args):
+    reader = PadReader(swap_xy=args.swap_xy)
+    reader.rescan()
+    if not reader.pads:
+        print("No gamepad found. If you're not root, try sudo. In Game Mode, "
+              "launch this from a non-Steam game so Steam Input is active.")
+    print("Press buttons and move sticks. Ctrl+C to quit.")
+    last = None
+    try:
+        while True:
+            st = reader.wait(1.0)
+            if st is not None and st != last:
+                last = st
+                src = reader.active.name if reader.active else "?"
+                print("\r%s  [%s]   " % (describe_state(st), src), end="", flush=True)
+    except KeyboardInterrupt:
+        print()
+    finally:
+        reader.close()
+    return 0
+
+
+def _module_status(name):
+    release = os.uname().release
+    if os.path.isdir("/sys/module/" + name):
+        return "loaded"
+    base = "/lib/modules/" + release
+    builtin = _read(base + "/modules.builtin")
+    if ("/%s.ko" % name) in builtin:
+        return "built in"
+    if glob.glob(base + "/**/%s.ko*" % name, recursive=True):
+        return "available"
+    return "MISSING"
+
+
+def cmd_check(args):
+    ok = True
+    print("DeckPad %s, kernel %s, Python %s" % (
+        VERSION, os.uname().release, sys.version.split()[0]))
+    for mod in ("libcomposite", "usb_f_fs", "usb_f_hid"):
+        status = _module_status(mod)
+        print("  kernel module %-13s %s" % (mod + ":", status))
+        if mod == "libcomposite" and status == "MISSING":
+            ok = False
+    udcs = list_udcs()
+    print("  USB device controller:   %s" % (", ".join(udcs) or "none"))
+    for path, role in role_switches():
+        print("  USB role %s: %s" % (path.split("/")[-2], role))
+    if not udcs:
+        if role_switches():
+            print("    (no controller yet; 'run' will try switching the port to device mode)")
+        else:
+            ok = False
+            print("    " + BIOS_HINT.replace("\n", "\n    "))
+    reader = PadReader(swap_xy=False, verbose=False)
+    reader.rescan()
+    if reader.pads:
+        for pad in reader.pads.values():
+            print("  gamepad: %s (%04x:%04x) %s%s" % (
+                pad.name, pad.vendor, pad.product, pad.path,
+                "  <- Steam Input" if pad.score >= 80 else ""))
+    else:
+        unreadable = [p for p in glob.glob("/dev/input/event*") if not os.access(p, os.R_OK)]
+        print("  gamepad: none found%s" % (" (run with sudo)" if unreadable else ""))
+    reader.close()
+    installed = os.path.exists("/etc/deckpad/deckpad.py") and os.path.exists(SUDOERS)
+    print("  installed for Game Mode: %s" % ("yes" if installed else "no (run install.sh)"))
+    print("Looks good." if ok else "Problems found, see above.")
+    return 0 if ok else 1
+
+
+INSTALL_DIR = "/etc/deckpad"
+SUDOERS = "/etc/sudoers.d/deckpad"
+PYTHON = "/usr/bin/python3"
+
+
+def cmd_install(args):
+    need_root()
+    user = os.environ.get("SUDO_USER") or "deck"
+    os.makedirs(INSTALL_DIR, exist_ok=True)
+    target = INSTALL_DIR + "/deckpad.py"
+    shutil.copyfile(os.path.abspath(__file__), target)
+    os.chown(target, 0, 0)
+    os.chmod(target, 0o755)
+    allowed = []
+    for sub in ("run", "test", "check"):  # never install/uninstall
+        cmd = "%s %s %s" % (PYTHON, target, sub)
+        allowed += [cmd, cmd + " *"]
+    rule = "%s ALL=(root) NOPASSWD: %s\n" % (user, ", ".join(allowed))
+    fd, tmp = tempfile.mkstemp(dir="/etc/sudoers.d", prefix=".deckpad")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(rule)
+        os.chmod(tmp, 0o440)
+        if subprocess.run(["visudo", "-cf", tmp], stdout=subprocess.DEVNULL).returncode != 0:
+            sys.exit("visudo rejected the rule; nothing installed.")
+        os.replace(tmp, SUDOERS)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    print("Installed %s and allowed '%s' to start it without a password." % (target, user))
+    return 0
+
+
+def cmd_uninstall(args):
+    need_root()
+    for path in (SUDOERS, INSTALL_DIR + "/deckpad.py"):
+        if os.path.exists(path):
+            os.unlink(path)
+    try:
+        os.rmdir(INSTALL_DIR)
+    except OSError:
+        pass
+    print("Uninstalled.")
+    return 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Use the Steam Deck as a wired USB gamepad.")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    run = sub.add_parser("run", help="start the USB gamepad")
+    run.add_argument("--mode", choices=["auto", "xinput", "hid"], default="auto",
+                     help="xinput = Xbox 360 controller, hid = generic gamepad "
+                          "(default: auto, xinput then hid)")
+    run.add_argument("--udc", help="USB device controller to use (see check)")
+    run.add_argument("--swap-xy", action="store_true", help="swap X and Y buttons")
+    run.add_argument("--no-rumble", action="store_true", help="ignore rumble from the PC")
+    run.add_argument("-v", "--verbose", action="store_true", help="print every input change")
+    test = sub.add_parser("test", help="show the input DeckPad reads")
+    test.add_argument("--swap-xy", action="store_true")
+    sub.add_parser("check", help="diagnose the setup")
+    sub.add_parser("install", help="install for launching from Game Mode")
+    sub.add_parser("uninstall", help="remove the install")
+    args = p.parse_args(argv)
+    return {"run": cmd_run, "test": cmd_test, "check": cmd_check,
+            "install": cmd_install, "uninstall": cmd_uninstall}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
