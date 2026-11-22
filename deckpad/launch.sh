@@ -1,15 +1,41 @@
 #!/bin/bash
 # DeckPad launcher. Add this file to Steam as a non-Steam game and start it
 # from Game Mode. Closing the game stops DeckPad and gives the USB port back.
+#
+# Logs: ~/.local/state/deckpad.log         (DeckPad output, last run)
+#       ~/.local/state/deckpad-launch.log  (how the launcher started)
 
-LOG="$HOME/.local/state/deckpad.log"
-mkdir -p "$(dirname "$LOG")"
+# Steam injects its overlay into every game; it is useless here and only
+# prints "wrong ELF class" warnings.
+unset LD_PRELOAD
 
-# Show output in a terminal window when started from Steam.
-if [ -z "$DECKPAD_IN_TERMINAL" ] && [ ! -t 1 ] && command -v konsole >/dev/null; then
-    export DECKPAD_IN_TERMINAL=1
-    exec konsole --hide-menubar --hide-tabbar -e "$0" "$@"
+STATE="$HOME/.local/state"
+LOG="$STATE/deckpad.log"
+LAUNCH_LOG="$STATE/deckpad-launch.log"
+STARTED="$STATE/deckpad.started"
+mkdir -p "$STATE"
+
+if [ -z "$DECKPAD_INNER" ]; then
+    {
+        echo "=== $(date) launch: $0 $*"
+        echo "DISPLAY=$DISPLAY WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_SESSION_TYPE=$XDG_SESSION_TYPE"
+    } >"$LAUNCH_LOG"
+    export DECKPAD_INNER=1
+    rm -f "$STARTED"
+    # Try to show the output in a terminal window. In Game Mode Konsole
+    # doesn't always start; if it doesn't, run DeckPad without a window.
+    if [ ! -t 1 ] && command -v konsole >/dev/null; then
+        echo "starting konsole" >>"$LAUNCH_LOG"
+        konsole --hide-menubar --hide-tabbar -e "$0" "$@" >>"$LAUNCH_LOG" 2>&1
+        rc=$?
+        echo "konsole exited with $rc" >>"$LAUNCH_LOG"
+        [ -f "$STARTED" ] && exit 0
+        echo "konsole did not run DeckPad; running without a window" >>"$LAUNCH_LOG"
+    fi
+    exec "$0" "$@" </dev/null >>"$LAUNCH_LOG" 2>&1
 fi
+
+touch "$STARTED"
 
 pause_and_exit() {
     echo
@@ -33,3 +59,4 @@ sudo -n /usr/bin/python3 /etc/deckpad/deckpad.py "$cmd" "$@" 2>&1 | tee "$LOG"
 status=${PIPESTATUS[0]}
 [ "$status" -eq 0 ] || pause_and_exit "DeckPad stopped with an error (see above)."
 [ "$cmd" = check ] && pause_and_exit "Check finished."
+exit 0
