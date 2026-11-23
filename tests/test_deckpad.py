@@ -116,7 +116,7 @@ class Descriptors(unittest.TestCase):
     def check(self, with_extra):
         blob = d.xinput_descriptors(with_extra)
         magic, length, flags, fs, hs = struct.unpack_from("<5I", blob)
-        self.assertEqual((magic, length, flags), (3, len(blob), 3))
+        self.assertEqual((magic, length, flags), (3, len(blob), 3 | 64))
         n = 4 if with_extra else 3
         self.assertEqual((fs, hs), (n, n))
         # walk descriptors and check every bLength
@@ -133,6 +133,15 @@ class Descriptors(unittest.TestCase):
     def test_with_and_without_extra(self):
         self.check(True)
         self.check(False)
+
+    def test_control_replies(self):
+        self.assertEqual(d.xinput_control_reply(0xC1, 1, 0x0100, 0, 20), d.XINPUT_CAPS_INPUT)
+        self.assertEqual(len(d.XINPUT_CAPS_INPUT), 20)
+        self.assertEqual(d.xinput_control_reply(0xC1, 1, 0x0000, 0, 8), d.XINPUT_CAPS_RUMBLE)
+        self.assertEqual(d.xinput_control_reply(0xC0, 1, 0, 0, 4), d.XINPUT_SERIAL)
+        self.assertEqual(d.xinput_control_reply(0xC1, 1, 0x0100, 0, 2), b"\x00\x14")
+        self.assertEqual(d.xinput_control_reply(0xC1, 9, 0, 0, 3), bytes(3))
+        self.assertIsNone(d.xinput_control_reply(0xC0, 9, 0, 0, 3))
 
     def test_strings(self):
         self.assertEqual(d.ffs_strings(), struct.pack("<4I", 2, 16, 0, 0))

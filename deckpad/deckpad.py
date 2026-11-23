@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -447,6 +447,7 @@ def parse_xinput_out(data):
 
 FFS_DESC_MAGIC_V2, FFS_STRINGS_MAGIC = 3, 2
 FFS_HAS_FS_DESC, FFS_HAS_HS_DESC = 1, 2
+FFS_ALL_CTRL_RECIP = 64  # also pass us vendor requests addressed to the device
 
 # Undocumented class descriptor real Xbox 360 pads carry. Some kernels reject
 # it in FunctionFS; Windows works without it, so it is optional.
@@ -466,8 +467,33 @@ def xinput_descriptors(with_extra=True):
     hs = [iface] + extra + [ep(0x81, 4), ep(0x02, 8)]
     body = b"".join(fs) + b"".join(hs)
     header = struct.pack("<5I", FFS_DESC_MAGIC_V2, 20 + len(body),
-                         FFS_HAS_FS_DESC | FFS_HAS_HS_DESC, len(fs), len(hs))
+                         FFS_HAS_FS_DESC | FFS_HAS_HS_DESC | FFS_ALL_CTRL_RECIP,
+                         len(fs), len(hs))
     return header + body
+
+
+# What a wired Xbox 360 controller tells Windows it supports, in the layout
+# of an input report: every button (0xF7FF), full triggers, and sticks.
+XINPUT_CAPS_INPUT = bytes([0x00, 0x14, 0xFF, 0xF7, 0xFF, 0xFF, 0xC0, 0xFF, 0xC0, 0xFF,
+                           0xC0, 0xFF, 0xC0, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+XINPUT_CAPS_RUMBLE = bytes([0x00, 0x08, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00])
+XINPUT_SERIAL = bytes([0x44, 0x50, 0x41, 0x44])
+
+
+def xinput_control_reply(rtype, req, value, index, length):
+    """Data for a host-to-us IN control request, or None to stall it."""
+    vendor = (rtype & 0x60) == 0x40
+    recipient = rtype & 0x1F
+    if vendor and req == 0x01 and recipient == 1:      # interface
+        if value == 0x0100:
+            return XINPUT_CAPS_INPUT[:length]
+        if value == 0x0000:
+            return XINPUT_CAPS_RUMBLE[:length]
+    if vendor and req == 0x01 and recipient == 0:      # device: serial number
+        return XINPUT_SERIAL[:length]
+    if recipient == 1:
+        return bytes(length)  # unknown interface request: zeros, as before
+    return None
 
 
 def ffs_strings():
@@ -743,6 +769,9 @@ class Sink:
         self.generation = 0
         self.stopped = False
         self.on_rumble = None
+        self.reports = 0
+        self.delivered = False
+        self.write_errors = set()
 
     def push(self, st):
         with self.cond:
@@ -770,9 +799,17 @@ class Sink:
             try:
                 os.write(fd, pack(st))
                 sent, sent_gen = st, gen
+                self.reports += 1
+                if st != NEUTRAL and not self.delivered:
+                    self.delivered = True
+                    print("The PC is reading the controller: first button press "
+                          "delivered.", flush=True)
             except OSError as e:
                 if e.errno == errno.EBADF:
                     return
+                if e.errno not in self.write_errors:
+                    self.write_errors.add(e.errno)
+                    print("Sending to the PC failed: %s" % os.strerror(e.errno), flush=True)
                 # host unplugged / not configured: wait for it to come back
                 self.on_write_error()
                 time.sleep(0.05)
@@ -796,6 +833,9 @@ class XInputSink(Sink):
         self.fds.append(self.ep0)
         os.write(self.ep0, xinput_descriptors(with_extra))
         os.write(self.ep0, ffs_strings())
+        print("Xbox 360 descriptors accepted (%s the extra class descriptor)." % (
+            "with" if with_extra else "without"), flush=True)
+        self.setup_logged = 0
         self.ep_in = os.open(FFS_MOUNT + "/ep1", os.O_RDWR)
         self.ep_out = os.open(FFS_MOUNT + "/ep2", os.O_RDWR)
         self.fds += [self.ep_in, self.ep_out]
@@ -828,16 +868,25 @@ class XInputSink(Sink):
                         print("PC disconnected.", flush=True)
                     self.set_enabled(False)
                 elif etype == FFS_SETUP:
-                    self._setup(rtype, length)
+                    self._setup(rtype, req, value, index, length)
 
-    def _setup(self, rtype, length):
-        # Class/vendor control requests to our interface. Windows asks for a
-        # few vendor ones; answering with zeros satisfies it.
+    def _setup(self, rtype, req, value, index, length):
+        # Vendor requests the Windows Xbox driver sends after connecting.
+        reply = xinput_control_reply(rtype, req, value, index, length) \
+            if rtype & 0x80 else b""
+        if self.setup_logged < 40:
+            self.setup_logged += 1
+            print("PC request: type %02x req %02x value %04x index %04x len %d -> %s" % (
+                rtype, req, value, index, length,
+                "stall" if reply is None else
+                ("%d bytes" % len(reply) if rtype & 0x80 else "ok")), flush=True)
         try:
-            if rtype & 0x80:
-                os.write(self.ep0, bytes(length))
-            else:
+            if not rtype & 0x80:
                 os.read(self.ep0, length)
+            elif reply is None:
+                os.read(self.ep0, 0)  # reading during an IN request stalls it
+            else:
+                os.write(self.ep0, reply)
         except OSError:
             pass
 
@@ -850,6 +899,9 @@ class XInputSink(Sink):
                     return
                 time.sleep(0.1)
                 continue
+            if not getattr(self, "out_logged", False):
+                self.out_logged = True
+                print("PC sent its first command (%s)." % data[:8].hex(" "), flush=True)
             rumble = parse_xinput_out(data)
             if rumble is not None and self.on_rumble:
                 self.on_rumble(*rumble)
