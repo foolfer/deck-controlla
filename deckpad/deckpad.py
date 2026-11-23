@@ -32,11 +32,10 @@ import signal
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -1037,50 +1036,181 @@ def cmd_check(args):
         unreadable = [p for p in glob.glob("/dev/input/event*") if not os.access(p, os.R_OK)]
         print("  gamepad: none found%s" % (" (run with sudo)" if unreadable else ""))
     reader.close()
-    installed = os.path.exists("/etc/deckpad/deckpad.py") and os.path.exists(SUDOERS)
+    installed = os.path.exists(INSTALL_DIR + "/deckpad.py") and _unit_active(PATH_UNIT)
     print("  installed for Game Mode: %s" % ("yes" if installed else "no (run install.sh)"))
     print("Looks good." if ok else "Problems found, see above.")
     return 0 if ok else 1
 
 
+# --------------------------------------------------------------------------
+# Game Mode integration
+#
+# Steam starts games in an environment where sudo may not work, so the game
+# never needs root. install sets up a root systemd service plus a path unit
+# watching a request file in the user's home. The launcher writes its PID
+# there; the service runs while that PID is alive and the file exists, and
+# deletes the file when it ends.
+# --------------------------------------------------------------------------
+
 INSTALL_DIR = "/etc/deckpad"
-SUDOERS = "/etc/sudoers.d/deckpad"
 PYTHON = "/usr/bin/python3"
+SERVICE_UNIT = "deckpad.service"
+PATH_UNIT = "deckpad.path"
+UNIT_DIR = "/etc/systemd/system"
+RUN_DIR = "/run/deckpad"
+SERVE_LOG = RUN_DIR + "/deckpad.log"
+OLD_SUDOERS = "/etc/sudoers.d/deckpad"
+
+
+def _unit_active(unit):
+    try:
+        return subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0
+    except OSError:
+        return False
+
+
+def _pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:  # a zombie is as good as gone
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
+def read_request(path):
+    """Returns (pid, [options]) from the launcher's request file."""
+    import shlex
+    import stat
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode):
+        raise SetupError("request file is not a regular file")
+    with open(path) as f:
+        lines = f.read(4096).splitlines()
+    pid = int(lines[0])
+    opts = shlex.split(lines[1]) if len(lines) > 1 else []
+    return pid, opts
+
+
+def cmd_serve(args):
+    """Started by systemd when the Game Mode launcher asks for DeckPad."""
+    need_root()
+    os.makedirs(RUN_DIR, exist_ok=True)
+    os.chmod(RUN_DIR, 0o755)
+    log = open(SERVE_LOG, "w", buffering=1)
+    os.chmod(SERVE_LOG, 0o644)
+    sys.stdout = sys.stderr = log
+    rc = 1
+    signal.signal(signal.SIGTERM, _on_signal)
+    try:
+        try:
+            pid, opts = read_request(args.request)
+        except (OSError, ValueError, IndexError, SetupError) as e:
+            print("ERROR: bad request from the launcher: %s" % e)
+            return 1
+        cmd = "run"
+        if opts and opts[0] in ("run", "test", "check"):
+            cmd = opts.pop(0)
+
+        def watchdog():
+            while _pid_alive(pid) and os.path.lexists(args.request):
+                time.sleep(0.25)
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        threading.Thread(target=watchdog, daemon=True).start()
+        try:
+            sub_args = build_parser().parse_args([cmd] + opts)
+        except SystemExit:
+            return 2
+        try:
+            rc = sub_args.func(sub_args)
+        except _Exit:
+            rc = 0
+        return rc
+    except _Exit:
+        return 0
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # we are leaving anyway
+        try:
+            os.unlink(args.request)  # tells the launcher we are done
+        except OSError:
+            pass
+        log.flush()
 
 
 def cmd_install(args):
     need_root()
+    import pwd
     user = os.environ.get("SUDO_USER") or "deck"
+    try:
+        pw = pwd.getpwnam(user)
+    except KeyError:
+        sys.exit("Unknown user %r" % user)
+    request_dir = os.path.join(pw.pw_dir, ".local/state/deckpad")
+    request = request_dir + "/request"
+    for d in (os.path.join(pw.pw_dir, ".local"), os.path.join(pw.pw_dir, ".local/state"),
+              request_dir):
+        if not os.path.isdir(d):
+            os.makedirs(d)
+            os.chown(d, pw.pw_uid, pw.pw_gid)
+
     os.makedirs(INSTALL_DIR, exist_ok=True)
     target = INSTALL_DIR + "/deckpad.py"
     shutil.copyfile(os.path.abspath(__file__), target)
     os.chown(target, 0, 0)
     os.chmod(target, 0o755)
-    allowed = []
-    for sub in ("run", "test", "check"):  # never install/uninstall
-        cmd = "%s %s %s" % (PYTHON, target, sub)
-        allowed += [cmd, cmd + " *"]
-    rule = "%s ALL=(root) NOPASSWD: %s\n" % (user, ", ".join(allowed))
-    fd, tmp = tempfile.mkstemp(dir="/etc/sudoers.d", prefix=".deckpad")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(rule)
-        os.chmod(tmp, 0o440)
-        if subprocess.run(["visudo", "-cf", tmp], stdout=subprocess.DEVNULL).returncode != 0:
-            sys.exit("visudo rejected the rule; nothing installed.")
-        os.replace(tmp, SUDOERS)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-    print("Installed %s and allowed '%s' to start it without a password." % (target, user))
+
+    service = (
+        "[Unit]\n"
+        "Description=DeckPad: Steam Deck as a USB gamepad\n"
+        "\n"
+        "[Service]\n"
+        "Type=simple\n"
+        "ExecStart=%s %s serve --request %s\n"
+        "KillMode=mixed\n"
+        "TimeoutStopSec=5\n" % (PYTHON, target, request))
+    path = (
+        "[Unit]\n"
+        "Description=Start DeckPad when its Game Mode launcher asks\n"
+        "\n"
+        "[Path]\n"
+        "PathExists=%s\n"
+        "Unit=%s\n"
+        "\n"
+        "[Install]\n"
+        "WantedBy=multi-user.target\n" % (request, SERVICE_UNIT))
+    for name, text in ((SERVICE_UNIT, service), (PATH_UNIT, path)):
+        with open(os.path.join(UNIT_DIR, name), "w") as f:
+            f.write(text)
+    if os.path.exists(OLD_SUDOERS):  # from version 1.0
+        os.unlink(OLD_SUDOERS)
+    if os.path.lexists(request):
+        os.unlink(request)
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "reset-failed", PATH_UNIT, SERVICE_UNIT],
+                   stderr=subprocess.DEVNULL)
+    subprocess.run(["systemctl", "enable", PATH_UNIT], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["systemctl", "restart", PATH_UNIT], check=True)
+    print("Installed %s and the DeckPad service for user '%s'." % (target, user))
     return 0
 
 
 def cmd_uninstall(args):
     need_root()
-    for path in (SUDOERS, INSTALL_DIR + "/deckpad.py"):
+    subprocess.run(["systemctl", "disable", "--now", PATH_UNIT],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["systemctl", "stop", SERVICE_UNIT], stderr=subprocess.DEVNULL)
+    for path in (os.path.join(UNIT_DIR, PATH_UNIT), os.path.join(UNIT_DIR, SERVICE_UNIT),
+                 OLD_SUDOERS, INSTALL_DIR + "/deckpad.py"):
         if os.path.exists(path):
             os.unlink(path)
+    subprocess.run(["systemctl", "daemon-reload"], stderr=subprocess.DEVNULL)
     try:
         os.rmdir(INSTALL_DIR)
     except OSError:
@@ -1089,7 +1219,7 @@ def cmd_uninstall(args):
     return 0
 
 
-def main(argv=None):
+def build_parser():
     p = argparse.ArgumentParser(description="Use the Steam Deck as a wired USB gamepad.")
     p.add_argument("--version", action="version", version=VERSION)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1101,14 +1231,23 @@ def main(argv=None):
     run.add_argument("--swap-xy", action="store_true", help="swap X and Y buttons")
     run.add_argument("--no-rumble", action="store_true", help="ignore rumble from the PC")
     run.add_argument("-v", "--verbose", action="store_true", help="print every input change")
+    run.set_defaults(func=cmd_run)
     test = sub.add_parser("test", help="show the input DeckPad reads")
     test.add_argument("--swap-xy", action="store_true")
-    sub.add_parser("check", help="diagnose the setup")
-    sub.add_parser("install", help="install for launching from Game Mode")
-    sub.add_parser("uninstall", help="remove the install")
-    args = p.parse_args(argv)
-    return {"run": cmd_run, "test": cmd_test, "check": cmd_check,
-            "install": cmd_install, "uninstall": cmd_uninstall}[args.cmd](args)
+    test.set_defaults(func=cmd_test)
+    sub.add_parser("check", help="diagnose the setup").set_defaults(func=cmd_check)
+    sub.add_parser("install", help="install for launching from Game Mode") \
+        .set_defaults(func=cmd_install)
+    sub.add_parser("uninstall", help="remove the install").set_defaults(func=cmd_uninstall)
+    serve = sub.add_parser("serve", help=argparse.SUPPRESS)
+    serve.add_argument("--request", required=True)
+    serve.set_defaults(func=cmd_serve)
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    return args.func(args)
 
 
 if __name__ == "__main__":

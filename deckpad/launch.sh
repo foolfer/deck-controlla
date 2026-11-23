@@ -2,18 +2,24 @@
 # DeckPad launcher. Add this file to Steam as a non-Steam game and start it
 # from Game Mode. Closing the game stops DeckPad and gives the USB port back.
 #
+# It needs no sudo: it asks the DeckPad system service (set up by
+# install.sh) to start, by writing a request file the service watches.
+#
 # Logs: ~/.local/state/deckpad.log         (DeckPad output, last run)
 #       ~/.local/state/deckpad-launch.log  (how the launcher started)
 
-# Steam injects its overlay into every game; it is useless here and only
+# Steam injects its overlay into every game; useless here, and it only
 # prints "wrong ELF class" warnings.
 unset LD_PRELOAD
 
 STATE="$HOME/.local/state"
+REQ_DIR="$STATE/deckpad"
+REQ="$REQ_DIR/request"
 LOG="$STATE/deckpad.log"
 LAUNCH_LOG="$STATE/deckpad-launch.log"
 STARTED="$STATE/deckpad.started"
-mkdir -p "$STATE"
+SERVICE_LOG=/run/deckpad/deckpad.log
+mkdir -p "$REQ_DIR"
 
 if [ -z "$DECKPAD_INNER" ]; then
     {
@@ -23,7 +29,7 @@ if [ -z "$DECKPAD_INNER" ]; then
     export DECKPAD_INNER=1
     rm -f "$STARTED"
     # Try to show the output in a terminal window. In Game Mode Konsole
-    # doesn't always start; if it doesn't, run DeckPad without a window.
+    # doesn't always start; if it doesn't, run without a window.
     if [ ! -t 1 ] && command -v konsole >/dev/null; then
         echo "starting konsole" >>"$LAUNCH_LOG"
         konsole --hide-menubar --hide-tabbar -e "$0" "$@" >>"$LAUNCH_LOG" 2>&1
@@ -45,18 +51,54 @@ pause_and_exit() {
     exit 1
 }
 
-if [ ! -f /etc/deckpad/deckpad.py ] || \
-   ! sudo -n -l /usr/bin/python3 /etc/deckpad/deckpad.py run >/dev/null 2>&1; then
+if [ ! -f /etc/deckpad/deckpad.py ] || ! systemctl is-active --quiet deckpad.path; then
     pause_and_exit "DeckPad is not installed, or a SteamOS update removed it.
 Go to Desktop Mode, open Konsole in the deck-controlla folder and run:  ./install.sh"
 fi
 
-# Launch options may start with "test" or "check"; anything else goes to "run".
-cmd=run
-case "$1" in test|check) cmd=$1; shift ;; esac
+if [ -e "$REQ" ]; then
+    old_pid=$(head -n1 "$REQ" 2>/dev/null)
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+        pause_and_exit "DeckPad is already running."
+    fi
+    rm -f "$REQ"
+fi
 
-sudo -n /usr/bin/python3 /etc/deckpad/deckpad.py "$cmd" "$@" 2>&1 | tee "$LOG"
-status=${PIPESTATUS[0]}
-[ "$status" -eq 0 ] || pause_and_exit "DeckPad stopped with an error (see above)."
-[ "$cmd" = check ] && pause_and_exit "Check finished."
-exit 0
+TAIL_PID=
+cleanup() {
+    rm -f "$REQ"
+    [ -n "$TAIL_PID" ] && kill "$TAIL_PID" 2>/dev/null
+    [ -r "$SERVICE_LOG" ] && cp "$SERVICE_LOG" "$LOG" 2>/dev/null
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM HUP
+
+# Ask the service to start. Launch options (e.g. "--mode hid", "test",
+# "check") are passed along.
+printf '%s\n%s\n' "$$" "$*" >"$REQ.tmp" && mv -f "$REQ.tmp" "$REQ"
+echo "Starting DeckPad..."
+
+# Wait for the service to pick the request up.
+for _ in $(seq 1 40); do
+    state=$(systemctl is-active deckpad.service 2>/dev/null)
+    [ "$state" = active ] || [ "$state" = activating ] || [ ! -e "$REQ" ] && break
+    sleep 0.25
+done
+if [ "$state" != active ] && [ "$state" != activating ] && [ -e "$REQ" ]; then
+    systemctl status deckpad.service deckpad.path --no-pager 2>&1 | tail -n 20
+    pause_and_exit "The DeckPad service did not start (see above)."
+fi
+sleep 0.3
+
+tail -n +1 -F "$SERVICE_LOG" 2>/dev/null &
+TAIL_PID=$!
+
+# The service deletes the request when it stops on its own (error, or
+# after "check"). If we are closed instead, the trap deletes it.
+misses=0
+while [ -e "$REQ" ] && [ "$misses" -lt 8 ]; do
+    sleep 0.5
+    if systemctl is-active --quiet deckpad.service; then misses=0; else misses=$((misses + 1)); fi
+done
+sleep 0.5
+pause_and_exit "DeckPad stopped (see above)."
