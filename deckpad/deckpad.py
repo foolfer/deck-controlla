@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -989,12 +989,27 @@ def cmd_run(args):
                   "Steam Input is active)", flush=True)
         print("Running. Close this game (or press Ctrl+C) to give the USB port back.",
               flush=True)
+        started = time.monotonic()
+        seen_input = warned = False
         while True:
             st = reader.wait(1.0)
             if st is not None:
                 sink.push(st)
                 if args.verbose:
                     print(describe_state(st), flush=True)
+                if not seen_input and st != NEUTRAL:
+                    seen_input = True
+                    print("Receiving the Deck's controls from '%s' and sending them to "
+                          "the PC (%s)." % (reader.active.name if reader.active else "?",
+                                            describe_state(st)), flush=True)
+            if not seen_input and not warned and time.monotonic() - started > 15:
+                warned = True
+                print("No button presses seen from the Deck yet. If you pressed buttons, "
+                      "Steam Input isn't sending them to DeckPad: set the DeckPad "
+                      "shortcut's controller layout to the 'Gamepad' template. "
+                      "Gamepads found: %s" % (", ".join(
+                          "%s (%04x:%04x)" % (p.name, p.vendor, p.product)
+                          for p in reader.pads.values()) or "none"), flush=True)
     except SetupError as e:
         print("ERROR: %s" % e, file=sys.stderr, flush=True)
         return 1
