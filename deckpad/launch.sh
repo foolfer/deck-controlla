@@ -98,6 +98,7 @@ TAIL_PID=$!
 misses=0
 while [ -e "$REQ" ] && [ "$misses" -lt 8 ]; do
     sleep 0.5
+    cp "$SERVICE_LOG" "$LOG" 2>/dev/null  # keep the log even if we get killed
     if systemctl is-active --quiet deckpad.service; then misses=0; else misses=$((misses + 1)); fi
 done
 sleep 0.5

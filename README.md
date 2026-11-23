@@ -93,7 +93,8 @@ e.g. `--mode hid`.
 - **No input reaches the PC**: run `test` from a Game Mode launch (add
   `test` as launch options temporarily). If nothing moves, set the shortcut's
   controller layout to the *Gamepad* template in Steam.
-- **Logs**: `~/.local/state/deckpad.log` (last run) and
+- **Logs**: `/run/deckpad/deckpad.log` (current or last run, until reboot),
+  `~/.local/state/deckpad.log` (copy of the last run) and
   `~/.local/state/deckpad-launch.log` (how the launcher started). Service
   status: `systemctl status deckpad.service deckpad.path`.
 
