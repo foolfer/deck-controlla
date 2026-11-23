@@ -94,6 +94,12 @@ class Reports(unittest.TestCase):
         self.assertEqual((lx, ly, rx, ry, lt, rt), (3, -100, 5, 100, 1, 2))
         self.assertEqual(d.HID_REPORT.unpack(d.pack_hid(d.NEUTRAL))[1], 8)  # centred
 
+    def test_hid_invert_triggers(self):
+        rest = d.HID_REPORT.unpack(d.pack_hid(d.NEUTRAL, invert_triggers=True))
+        self.assertEqual(rest[6:], (255, 255))
+        full = d.HID_REPORT.unpack(d.pack_hid((0, 255, 200, 0, 0, 0, 0), True))
+        self.assertEqual(full[6:], (0, 55))
+
     def test_hid_report_descriptor_size_matches_report(self):
         bits, size, desc, i = 0, 0, d.HID_REPORT_DESC, 0
         while i < len(desc):

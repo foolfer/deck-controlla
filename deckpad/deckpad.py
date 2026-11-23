@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -525,8 +525,10 @@ HAT = {(0, -1): 0, (1, -1): 1, (1, 0): 2, (1, 1): 3, (0, 1): 4,
        (-1, 1): 5, (-1, 0): 6, (-1, -1): 7}
 
 
-def pack_hid(st):
+def pack_hid(st, invert_triggers=False):
     b, lt, rt, lx, ly, rx, ry = st
+    if invert_triggers:  # for PCs (Steam) that read the trigger axes upside down
+        lt, rt = 255 - lt, 255 - rt
     buttons = 0
     for i, bit in enumerate(HID_BUTTON_ORDER):
         if b & bit:
@@ -919,8 +921,9 @@ class XInputSink(Sink):
 class HidSink(Sink):
     name = "generic HID gamepad"
 
-    def __init__(self, func):
+    def __init__(self, func, invert_triggers=False):
         super().__init__()
+        self.invert_triggers = invert_triggers
         self.fd = os.open(self._hidg_path(func), os.O_RDWR)
 
     @staticmethod
@@ -941,7 +944,8 @@ class HidSink(Sink):
     def start(self):
         # hidg has no connect event; writes fail until the PC configures us.
         self.enabled = True
-        threading.Thread(target=self._writer, args=(self.fd, pack_hid), daemon=True).start()
+        pack = lambda st: pack_hid(st, self.invert_triggers)  # noqa: E731
+        threading.Thread(target=self._writer, args=(self.fd, pack), daemon=True).start()
 
     def on_write_error(self):
         with self.cond:
@@ -955,7 +959,7 @@ class HidSink(Sink):
             pass
 
 
-def start_usb(mode, udc_wanted, restore):
+def start_usb(mode, udc_wanted, restore, invert_triggers=False):
     """Bring up the gadget. Returns a started Sink."""
     ensure_configfs()
     udc = find_udc(udc_wanted, restore)
@@ -976,7 +980,7 @@ def start_usb(mode, udc_wanted, restore):
                 sink = XInputSink(extra)
             _write(GADGET + "/UDC", udc)
             if kind == "hid":
-                sink = HidSink(func)
+                sink = HidSink(func, invert_triggers)
             sink.start()
             sink.udc = udc
             print("USB gadget up on %s as a %s." % (udc, sink.name), flush=True)
@@ -1029,7 +1033,7 @@ def cmd_run(args):
     sink = None
     reader = PadReader(swap_xy=args.swap_xy)
     try:
-        sink = start_usb(args.mode, args.udc, restore)
+        sink = start_usb(args.mode, args.udc, restore, args.invert_triggers)
         UdcMonitor(sink.udc).start()
         if not args.no_rumble:
             rumbler = Rumbler(reader)
@@ -1346,6 +1350,8 @@ def build_parser():
     run.add_argument("--udc", help="USB device controller to use (see check)")
     run.add_argument("--swap-xy", action="store_true", help="swap X and Y buttons")
     run.add_argument("--no-rumble", action="store_true", help="ignore rumble from the PC")
+    run.add_argument("--invert-triggers", action="store_true",
+                     help="hid mode: flip L2/R2 if the PC reads them as pressed at rest")
     run.add_argument("-v", "--verbose", action="store_true", help="print every input change")
     run.set_defaults(func=cmd_run)
     test = sub.add_parser("test", help="show the input DeckPad reads")

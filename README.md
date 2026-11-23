@@ -90,6 +90,8 @@ e.g. `--mode hid`.
 - **Windows shows "USB device not recognized"** in Xbox mode: try
   `--mode hid`, and report what `run -v` printed.
 - **X and Y are swapped**: add `--swap-xy` to the launch options.
+- **L2/R2 act backwards in `--mode hid`** (e.g. braking accelerates; Steam on
+  the PC shows the triggers as pressed at rest): add `--invert-triggers`.
 - **No input reaches the PC**: run `test` from a Game Mode launch (add
   `test` as launch options temporarily). If nothing moves, set the shortcut's
   controller layout to the *Gamepad* template in Steam.
