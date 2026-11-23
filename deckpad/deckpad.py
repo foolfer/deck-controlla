@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -576,21 +576,31 @@ def ensure_configfs():
         raise SetupError("This kernel has no USB gadget support (libcomposite / configfs).")
 
 
+def force_device_role(restore):
+    """Put the USB-C port in device (gadget) role; remembers what to restore.
+
+    With DRD enabled in the BIOS the port can be either role, but it is
+    normally left as host, and then a PC on the cable sees nothing.
+    """
+    for path, role in role_switches():
+        if role != "device":
+            try:
+                _write(path, "device")
+                restore.append((path, role))
+                print("USB port role: %s -> device (%s)" % (role, path.split("/")[-2]),
+                      flush=True)
+            except OSError as e:
+                print("Could not switch %s to device role: %s" % (path, e), flush=True)
+
+
 def find_udc(wanted, restore):
-    """Find the USB device controller, switching the port role if needed."""
+    """Find the USB device controller, switching the port role first."""
+    force_device_role(restore)
     udcs = list_udcs()
-    if not udcs:
-        for path, role in role_switches():
-            if role != "device":
-                try:
-                    _write(path, "device")
-                    restore.append((path, role))
-                except OSError:
-                    pass
-        deadline = time.monotonic() + 3
-        while not udcs and time.monotonic() < deadline:
-            time.sleep(0.2)
-            udcs = list_udcs()
+    deadline = time.monotonic() + 3
+    while not udcs and time.monotonic() < deadline:
+        time.sleep(0.2)
+        udcs = list_udcs()
     if not udcs:
         raise SetupError(BIOS_HINT)
     if wanted:
@@ -598,6 +608,41 @@ def find_udc(wanted, restore):
             raise SetupError("USB controller %r not found (have: %s)" % (wanted, ", ".join(udcs)))
         return wanted
     return udcs[0]
+
+
+UDC_STATE_HELP = {
+    "not attached": "the PC is not detected on the cable. Check the cable carries "
+                    "data and try another PC port (a rear USB port on the motherboard "
+                    "is best)",
+    "attached": "cable detected, waiting for the PC",
+    "powered": "cable detected, waiting for the PC",
+    "default": "the PC is starting to talk to the Deck",
+    "addressed": "the PC read the device but has not set it up. Look in Windows "
+                 "Device Manager for an error",
+    "configured": "the PC has set up the device; it should be in Windows now",
+    "suspended": "the PC put the USB port to sleep",
+}
+
+
+class UdcMonitor(threading.Thread):
+    """Prints the USB link state so problems on the PC side are visible."""
+
+    def __init__(self, udc):
+        super().__init__(daemon=True)
+        self.base = "/sys/class/udc/" + udc
+
+    def run(self):
+        last = None
+        while True:
+            state = _read(self.base + "/state", "?")
+            speed = _read(self.base + "/current_speed", "?")
+            roles = ", ".join(r for _, r in role_switches()) or "-"
+            cur = (state, speed, roles)
+            if cur != last:
+                last = cur
+                print("USB link: %s (speed %s, port role %s) - %s" % (
+                    state, speed, roles, UDC_STATE_HELP.get(state, "")), flush=True)
+            time.sleep(0.5)
 
 
 def unbind_gadget():
@@ -881,6 +926,7 @@ def start_usb(mode, udc_wanted, restore):
             if kind == "hid":
                 sink = HidSink(func)
             sink.start()
+            sink.udc = udc
             print("USB gadget up on %s as a %s." % (udc, sink.name), flush=True)
             return sink
         except (OSError, SetupError, subprocess.CalledProcessError) as e:
@@ -932,6 +978,7 @@ def cmd_run(args):
     reader = PadReader(swap_xy=args.swap_xy)
     try:
         sink = start_usb(args.mode, args.udc, restore)
+        UdcMonitor(sink.udc).start()
         if not args.no_rumble:
             rumbler = Rumbler(reader)
             rumbler.start()
@@ -1017,11 +1064,13 @@ def cmd_check(args):
             ok = False
     udcs = list_udcs()
     print("  USB device controller:   %s" % (", ".join(udcs) or "none"))
+    for udc in udcs:
+        print("  USB link %s: %s" % (udc, _read("/sys/class/udc/%s/state" % udc, "?")))
     for path, role in role_switches():
         print("  USB role %s: %s" % (path.split("/")[-2], role))
     if not udcs:
         if role_switches():
-            print("    (no controller yet; 'run' will try switching the port to device mode)")
+            print("    (no controller yet; 'run' switches the port to device mode)")
         else:
             ok = False
             print("    " + BIOS_HINT.replace("\n", "\n    "))
