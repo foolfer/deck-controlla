@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -1344,9 +1344,9 @@ def build_parser():
     p.add_argument("--version", action="version", version=VERSION)
     sub = p.add_subparsers(dest="cmd", required=True)
     run = sub.add_parser("run", help="start the USB gamepad")
-    run.add_argument("--mode", choices=["auto", "xinput", "hid"], default="auto",
-                     help="xinput = Xbox 360 controller, hid = generic gamepad "
-                          "(default: auto, xinput then hid)")
+    run.add_argument("--mode", choices=["auto", "xinput", "hid"], default="hid",
+                     help="hid = generic gamepad (default), xinput = Xbox 360 "
+                          "controller (experimental), auto = xinput, else hid")
     run.add_argument("--udc", help="USB device controller to use (see check)")
     run.add_argument("--swap-xy", action="store_true", help="swap X and Y buttons")
     run.add_argument("--no-rumble", action="store_true", help="ignore rumble from the PC")

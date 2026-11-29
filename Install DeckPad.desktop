@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Install DeckPad
+Comment=Download and install DeckPad (Steam Deck as a wired USB gamepad)
+Exec=bash -c 'curl -fsSL -o /tmp/deckpad-install.sh https://raw.githubusercontent.com/foolfer/deck-controlla/main/install.sh || { zenity --error --title=DeckPad --text="Could not download DeckPad. Check the internet connection."; exit 1; }; exec bash /tmp/deckpad-install.sh --download'
+Icon=input-gaming
+Terminal=false

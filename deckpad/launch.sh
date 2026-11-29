@@ -1,9 +1,13 @@
 #!/bin/bash
-# DeckPad launcher. Add this file to Steam as a non-Steam game and start it
-# from Game Mode. Closing the game stops DeckPad and gives the USB port back.
+# DeckPad launcher. The installer adds it to Steam as a non-Steam game;
+# start it from Game Mode. Closing the game stops DeckPad and gives the USB
+# port back.
 #
-# It needs no sudo: it asks the DeckPad system service (set up by
-# install.sh) to start, by writing a request file the service watches.
+# It needs no sudo: it asks the DeckPad system service (set up by the
+# installer) to start, by writing a request file the service watches.
+#
+# Options come from ~/.config/deckpad/options (written by "DeckPad
+# Settings"), followed by the shortcut's Steam launch options, if any.
 #
 # Logs: ~/.local/state/deckpad.log         (DeckPad output, last run)
 #       ~/.local/state/deckpad-launch.log  (how the launcher started)
@@ -52,8 +56,9 @@ pause_and_exit() {
 }
 
 if [ ! -f /etc/deckpad/deckpad.py ] || ! systemctl is-active --quiet deckpad.path; then
-    pause_and_exit "DeckPad is not installed, or a SteamOS update removed it.
-Go to Desktop Mode, open Konsole in the deck-controlla folder and run:  ./install.sh"
+    pause_and_exit "DeckPad needs to be set up again (a SteamOS update can remove its
+system part). Switch to Desktop Mode, open the application menu and start
+\"DeckPad Repair\". Then come back and start DeckPad again."
 fi
 
 if [ -e "$REQ" ]; then
@@ -73,9 +78,14 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 0' INT TERM HUP
 
-# Ask the service to start. Launch options (e.g. "--mode hid", "test",
-# "check") are passed along.
-printf '%s\n%s\n' "$$" "$*" >"$REQ.tmp" && mv -f "$REQ.tmp" "$REQ"
+# Ask the service to start. Saved settings come first, then launch options
+# (which may also be "test" or "check" to diagnose).
+OPTIONS=$(head -n1 "$HOME/.config/deckpad/options" 2>/dev/null)
+case "$1" in
+    test|check) ARGS="$*" ;;
+    *) ARGS="$OPTIONS $*" ;;
+esac
+printf '%s\n%s\n' "$$" "$ARGS" >"$REQ.tmp" && mv -f "$REQ.tmp" "$REQ"
 echo "Starting DeckPad..."
 
 # Wait for the service to pick the request up.
