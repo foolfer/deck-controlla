@@ -94,6 +94,8 @@ fi
 # and its simplest renderer is enough for a dialog.
 [ -n "$DISPLAY" ] && export GDK_BACKEND=x11
 export GSK_RENDERER=cairo
+# Deckrolla's own GTK style (big touch buttons), for its windows only.
+[ -d "$DECKROLLA_DIR/gtk" ] && export XDG_CONFIG_HOME="$DECKROLLA_DIR/gtk"
 if [ -z "$DECKROLLA_NO_GUI" ] && [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && command -v zenity >/dev/null \
         && [ -f "$DECKROLLA_DIR/app.sh" ]; then
     case "$LAUNCH_ARGS" in test*|check*) ;; *) GUI=1 ;; esac

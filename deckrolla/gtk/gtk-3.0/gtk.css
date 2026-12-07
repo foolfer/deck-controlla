@@ -1,0 +1,8 @@
+/* Deckrolla's windows only (the launcher points XDG_CONFIG_HOME here):
+   big buttons that are easy to hit by touch in Game Mode. */
+button {
+  min-height: 76px;
+  font-size: 22px;
+  font-weight: bold;
+  padding: 6px 18px;
+}
