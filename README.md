@@ -1,8 +1,5 @@
 # Deckrolla
 
-*Formerly DeckPad. Installing Deckrolla replaces DeckPad and keeps your
-settings; remove the old DeckPad entry from your Steam library afterwards.*
-
 Use your **Steam Deck as a wired gamepad for your PC**. Plug in a USB-C cable
 and the PC sees a game controller. Nothing needs to be installed on the PC.
 
