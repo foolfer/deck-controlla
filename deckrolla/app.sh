@@ -10,6 +10,16 @@
 STATUS_FILE="${STATUS_FILE:-/run/deckrolla/status}"
 # Our icon once the installer has put it in place; a stock one otherwise.
 if [ -f "$HOME/.local/share/icons/hicolor/scalable/apps/deckrolla.svg" ]; then APP_ICON=deckrolla; else APP_ICON=input-gaming; fi
+# zenity 4 calls the dialog icon option --icon, zenity 3 --icon-name; older
+# versions may lack --switch (no OK/Cancel buttons). Use what this one has.
+ZENITY_OPTS=()
+_zenity_help=$(zenity --help-question 2>&1)
+case "$_zenity_help" in *--switch*) ZENITY_OPTS+=(--switch) ;; esac
+case "$_zenity_help" in
+    *--icon=*) ZENITY_OPTS+=(--icon="$APP_ICON") ;;
+    *--icon-name=*) ZENITY_OPTS+=(--icon-name="$APP_ICON") ;;
+esac
+unset _zenity_help
 APP_W=1200
 APP_H=760
 
@@ -127,7 +137,7 @@ show_main() {  # prints the tapped button, "Quit", or WINDOW_FAILED
             [ "$(st state)" != error ] && buttons[0]=--extra-button="Start"
         fi
         started=$(date +%s)
-        zenity --question --switch --icon="$APP_ICON" --title="Deckrolla" --width=$APP_W --height=$APP_H \
+        zenity --question "${ZENITY_OPTS[@]}" --title="Deckrolla" --width=$APP_W --height=$APP_H \
             --text="$text" "${buttons[@]}" >"$out" 2>>"$LAUNCH_LOG" &
         pid=$!
         while kill -0 "$pid" 2>/dev/null; do
@@ -441,8 +451,9 @@ report_problem() {
         report_checks
         echo
         echo "== Launcher"
-        grep -v '^ *$' "$STATE/deckrolla-launch.log" 2>/dev/null |
-            grep -v 'skipping destruction\|^=== \|wrong ELF class' | cut -c1-160 | tail -n 14
+        grep -m1 '^zenity ' "$STATE/deckrolla-launch.log" 2>/dev/null
+        grep -i 'window:\|zenity\|gtk\|gdk\|option\|error\|cannot\|failed' "$STATE/deckrolla-launch.log" 2>/dev/null |
+            grep -v 'skipping destruction\|wrong ELF class\|^zenity [0-9]' | cut -c1-160 | tail -n 10
         echo
         echo "== Log"
         { cat /run/deckrolla/deckrolla.log 2>/dev/null || cat "$LOG" 2>/dev/null; } | tail -n 40
@@ -499,7 +510,7 @@ screen_troubleshoot() {
         fi
         buttons+=(--extra-button="Report a problem" --extra-button="Back")
         out=$(mktemp)
-        zenity --question --switch --icon="$APP_ICON" --title="Deckrolla: Troubleshoot" \
+        zenity --question "${ZENITY_OPTS[@]}" --title="Deckrolla: Troubleshoot" \
             --width=$APP_W --height=$APP_H --text="$text" "${buttons[@]}" >"$out" 2>/dev/null &
         pid=$!
         # redraw when the checks change (e.g. the cable gets plugged in)

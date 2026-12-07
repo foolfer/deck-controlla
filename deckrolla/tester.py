@@ -20,6 +20,7 @@ import ctypes.util
 import math
 import os
 import select
+import signal
 import sys
 import time
 
@@ -792,6 +793,11 @@ def main(argv=None):
         cairo.cairo_surface_destroy(buf)
         x.XFlush(dpy)
 
+    # Steam stops a game with SIGINT/SIGTERM: close quietly (and turn the
+    # screen back on) instead of printing a traceback.
+    stop = []
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: stop.append(1))
     dirty = True
     last_mtime = None
     started = time.monotonic()
@@ -813,7 +819,7 @@ def main(argv=None):
 
     last_parent_check = 0.0
     running = True
-    while running:
+    while running and not stop:
         while x.XPending(dpy):
             x.XNextEvent(dpy, ev)
             t = i32(0)
