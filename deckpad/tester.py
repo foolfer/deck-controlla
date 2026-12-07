@@ -23,6 +23,7 @@ import sys
 import time
 
 W, H = 1280, 800  # the layout's own size; scaled to the window
+HINT_SECONDS = 5  # how long "Screen off" shows its hint
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGO_CANDIDATES = [os.path.join(HERE, "..", "assets", "logo-wide.png"),
@@ -430,6 +431,21 @@ class Tester:
         p.restore()
         return scale
 
+    def draw_blank(self, cr, width, height, hint):
+        """Screen off: all black, with a short hint at first."""
+        p = Painter(self.c, cr)
+        p.set_source_rgba(0, 0, 0, 1)
+        p.paint()
+        if hint:
+            scale = min(width / float(W), height / float(H))
+            p.save()
+            p.translate((width - W * scale) / 2.0, (height - H * scale) / 2.0)
+            p.scale(scale, scale)
+            p.text(W / 2.0, 380, "Screen off", 30, FAINT, True, "center")
+            p.text(W / 2.0, 420, "Your controls still go to the PC. Tap anywhere to turn the screen back on.",
+                   20, hexrgb("#3A4049"), False, "center")
+            p.restore()
+
     def hit_done(self, x, y, width, height):
         scale = min(width / float(W), height / float(H))
         lx = (x - (width - W * scale) / 2.0) / scale
@@ -475,6 +491,8 @@ def main(argv=None):
     ap.add_argument("--live", default=os.environ.get("DECKPAD_LIVE", "/run/deckpad/live"))
     ap.add_argument("--parent", type=int, default=0, help="exit when this process ends")
     ap.add_argument("--demo", action="store_true", help="animate fake input")
+    ap.add_argument("--blank", action="store_true",
+                    help="screen off: a black window that closes when tapped")
     ap.add_argument("--snapshot", metavar="PNG",
                     help="draw one frame to a PNG file (no window) and exit")
     ap.add_argument("--state", help="with --snapshot: 'b lt rt lx ly rx ry'")
@@ -518,8 +536,9 @@ def main(argv=None):
     scr = x.XDefaultScreen(dpy)
     root = x.XRootWindow(dpy, scr)
     width, height = W, H
-    win = x.XCreateSimpleWindow(dpy, root, 0, 0, width, height, 0, 0, 0x0A0C10)
-    x.XStoreName(dpy, win, b"DeckPad: Test controls")
+    win = x.XCreateSimpleWindow(dpy, root, 0, 0, width, height, 0, 0,
+                                0 if args.blank else 0x0A0C10)
+    x.XStoreName(dpy, win, b"DeckPad: Screen off" if args.blank else b"DeckPad: Test controls")
     # Fullscreen (gamescope does that anyway; a desktop WM needs asking).
     net_state = x.XInternAtom(dpy, b"_NET_WM_STATE", 0)
     fullscreen = (UL * 1)(x.XInternAtom(dpy, b"_NET_WM_STATE_FULLSCREEN", 0))
@@ -541,7 +560,10 @@ def main(argv=None):
         # Draw off screen, then copy in one go: no flicker.
         buf = cairo.cairo_image_surface_create(1, width, height)  # RGB24
         cr = cairo.cairo_create(buf)
-        tester.draw(cr, width, height, done_down)
+        if args.blank:
+            tester.draw_blank(cr, width, height, time.monotonic() - started < HINT_SECONDS)
+        else:
+            tester.draw(cr, width, height, done_down)
         cairo.cairo_destroy(cr)
         cr = cairo.cairo_create(target)
         cairo.cairo_set_source_surface(cr, buf, 0, 0)
@@ -568,6 +590,8 @@ def main(argv=None):
                     width, height = w, h
                     cairo.cairo_xlib_surface_set_size(target, width, height)
                     dirty = True
+            elif t == ButtonPress and args.blank:
+                running = False
             elif t == ButtonPress:
                 if tester.hit_done(i32(64), i32(68), width, height):
                     present(done_down=True)
@@ -581,7 +605,12 @@ def main(argv=None):
         if not running:
             break
 
-        if args.demo:
+        if args.blank:
+            hint_shown = time.monotonic() - started < HINT_SECONDS
+            if hint_shown != getattr(tester, "hint_shown", None):
+                tester.hint_shown = hint_shown
+                dirty = True
+        elif args.demo:
             tester.state = demo_state(time.monotonic() - started)
             dirty = True
         else:

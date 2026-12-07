@@ -143,11 +143,12 @@ fi
 TAIL_PID=
 COPY_PID=
 cleanup() {
-    rm -f "$REQ"
+    rm -f "$REQ" "$REQ_DIR/dark" "$REQ_DIR/rumble-test"
     [ -n "$TAIL_PID" ] && kill "$TAIL_PID" 2>/dev/null
     [ -n "$COPY_PID" ] && kill "$COPY_PID" 2>/dev/null
     [ -r "$SERVICE_LOG" ] && cp "$SERVICE_LOG" "$LOG" 2>/dev/null
 }
+rm -f "$REQ_DIR/dark" "$REQ_DIR/rumble-test"
 trap cleanup EXIT
 trap 'exit 0' INT TERM HUP
 

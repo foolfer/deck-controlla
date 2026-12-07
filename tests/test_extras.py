@@ -168,6 +168,31 @@ class Checks(unittest.TestCase):
             d.Status.update = old
 
 
+class BacklightTest(unittest.TestCase):
+    def test_dark_and_restore(self):
+        base = tempfile.mkdtemp()
+        for name, mx, cur in (("acpi_video0", "0", "0"), ("amdgpu_bl0", "255", "180")):
+            os.makedirs(os.path.join(base, name))
+            for f, v in (("max_brightness", mx), ("brightness", cur)):
+                with open(os.path.join(base, name, f), "w") as fh:
+                    fh.write(v + "\n")
+        bl = d.Backlight(base)
+        self.assertTrue(bl.path.endswith("amdgpu_bl0"))
+        read = lambda: open(os.path.join(bl.path, "brightness")).read().strip()
+        bl.set_dark(True)
+        self.assertEqual(read(), "0")
+        bl.set_dark(True)  # twice: still remembers 180, not 0
+        self.assertTrue(bl.dark)
+        bl.set_dark(False)
+        self.assertEqual(read(), "180")
+        self.assertFalse(bl.dark)
+
+    def test_no_backlight(self):
+        bl = d.Backlight(tempfile.mkdtemp())
+        bl.set_dark(True)
+        self.assertFalse(bl.dark)
+
+
 class Tester(unittest.TestCase):
     def test_read_live_rejects_garbage(self):
         path = os.path.join(tempfile.mkdtemp(), "live")

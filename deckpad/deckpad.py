@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -1218,6 +1218,41 @@ class TriggerWatch:
                 print("%s read as pressed even at rest." % stuck, flush=True)
 
 
+class Backlight:
+    """Turns the Deck's screen backlight down while the DeckPad window asks
+    for it (Screen off), and always back up afterwards."""
+
+    def __init__(self, base="/sys/class/backlight"):
+        self.path = None
+        self.saved = None
+        names = sorted(glob.glob(base + "/*"), key=lambda p: (not os.path.basename(p).startswith("amdgpu"), p))
+        for path in names:
+            if _read(path + "/max_brightness", "0").isdigit() and int(_read(path + "/max_brightness", "0")) > 0:
+                self.path = path
+                break
+
+    def set_dark(self, dark):
+        if self.path is None or dark == (self.saved is not None):
+            return
+        try:
+            if dark:
+                self.saved = _read(self.path + "/brightness")
+                _write(self.path + "/brightness", "0")
+                print("Screen off (backlight %s -> 0)." % self.saved, flush=True)
+            else:
+                _write(self.path + "/brightness", self.saved)
+                print("Screen back on (backlight %s)." % self.saved, flush=True)
+                self.saved = None
+        except OSError as e:
+            print("Could not change the backlight: %s" % e, flush=True)
+            if not dark:
+                self.saved = None
+
+    @property
+    def dark(self):
+        return self.saved is not None
+
+
 def rumble_test_path():
     """The file the DeckPad window creates to ask for a vibration test."""
     req = os.environ.get("DECKPAD_REQUEST")
@@ -1260,6 +1295,8 @@ def cmd_run(args):
     Status.reset(state="starting", link="", mode=args.mode, input_seen=0, no_input=0,
                  delivered=0, input="", pad="", rumble_on=0 if args.no_rumble else 1)
     rumble_test = rumble_test_path()
+    dark_request = rumble_test and os.path.join(os.path.dirname(rumble_test), "dark")
+    backlight = Backlight()
     try:
         sink = start_usb(args.mode, args.udc, restore, args.invert_triggers)
         Status.update(state="running", mode=sink.kind)
@@ -1279,7 +1316,9 @@ def cmd_run(args):
         pending = False
         triggers = TriggerWatch()
         while True:
-            st = reader.wait(0.02 if pending else 1.0)
+            st = reader.wait(0.02 if pending else (0.2 if backlight.dark else 1.0))
+            if dark_request:
+                backlight.set_dark(os.path.lexists(dark_request))
             pending = Status.flush_live()
             if rumble_test and os.path.lexists(rumble_test):
                 run_rumble_test(reader, rumble_test)
@@ -1317,6 +1356,7 @@ def cmd_run(args):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        backlight.set_dark(False)     # first: never leave the screen dark
         if sink is not None:
             sink.push(NEUTRAL)        # release everything before leaving
             time.sleep(0.05)

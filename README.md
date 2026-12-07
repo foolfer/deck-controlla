@@ -41,6 +41,7 @@ going to the PC while it's open. Its buttons:
 
 | Button | What it does |
 |---|---|
+| **Screen off** | Turns the Deck's screen off while you play on the PC; the controls keep working. Tap anywhere to turn it back on |
 | **Test controls** | A picture of the Deck whose buttons light up as you press them, with the sticks and how far L2/R2 are pressed |
 | **Troubleshoot** | Checks the BIOS setting, SteamOS support, leftovers from DeckJoy, the cable/PC connection and its speed, the controls, L2/R2 and vibration, and whether an update is out. Says how to fix what's wrong; can flip L2/R2, test vibration and save a report for support |
 | **Settings** | Connection mode, swap X/Y, flip L2/R2, vibration; applied immediately |

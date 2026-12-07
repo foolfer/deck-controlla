@@ -105,7 +105,7 @@ A USB port on the back of the PC works best." ;;
 <span size='large'>$body</span>
 
 $(dim "Mode: $(mode_desc)")$(newer=$(update_available) && printf '\n%s' "$(dim "DeckPad $newer is available: run DeckPad Update in Desktop Mode.")")
-$(dim "$([ "$MAIN_KIND" = running ] && echo "Your buttons and sticks go to the PC while this screen is open. ")Tap the buttons below.")"
+$(dim "$([ "$MAIN_KIND" = running ] && echo "Your buttons and sticks go to the PC while this screen is open. Tap Screen off to play in the dark. ")Tap the buttons below.")"
 }
 
 # show_main: shows the main screen, redrawing it when the status changes.
@@ -118,8 +118,9 @@ show_main() {
         text=$MAIN_TEXT
         local buttons=()
         if [ "$MAIN_KIND" = running ]; then
-            buttons=(--extra-button="Test controls" --extra-button="Troubleshoot"
-                     --extra-button="Settings" --extra-button="Stop DeckPad")
+            buttons=(--extra-button="Screen off" --extra-button="Test controls"
+                     --extra-button="Troubleshoot" --extra-button="Settings"
+                     --extra-button="Stop DeckPad")
         else
             buttons=(--extra-button="Try again" --extra-button="Troubleshoot"
                      --extra-button="Settings" --extra-button="Quit")
@@ -175,6 +176,16 @@ screen_test_controls() {
     } | zenity --progress --no-cancel --title="DeckPad: Test controls" --width=900 \
         --text="Press buttons and move the sticks." 2>/dev/null
     return 0
+}
+
+# Screen off: a black window, and the service turns the backlight down
+# while $REQ_DIR/dark exists. A tap anywhere brings the screen back.
+screen_off() {
+    : >"$REQ_DIR/dark"
+    python3 "$DECKPAD_DIR/tester.py" --blank --parent "$$" 2>>"$LAUNCH_LOG"
+    local rc=$?
+    rm -f "$REQ_DIR/dark"
+    [ $rc = 0 ] || ui_info "The screen can't be turned off here."
 }
 
 check_line() {  # check_line ok|bad|warn|wait "title" "detail"
@@ -486,6 +497,7 @@ app_main() {
     while true; do
         choice=$(show_main)
         case "$choice" in
+            "Screen off") screen_off ;;
             "Test controls") screen_test_controls ;;
             "Troubleshoot") screen_troubleshoot ;;
             "Settings") screen_settings ;;
