@@ -188,6 +188,9 @@ copy_files() {  # copy_files SOURCE
         rm -rf "$DEST"
         mv "$DEST.new" "$DEST" || return 1
     fi
+    # Forget the last update check, so the new version isn't compared with
+    # what was newest before it.
+    rm -f "$HOME/.local/state/deckrolla/latest-version"
     cp "$DEST/deckrolla/launch.sh" "$LAUNCHER" || return 1
     chmod +x "$LAUNCHER" "$DEST/install.sh" "$DEST"/deckrolla/*.sh "$DEST/deckrolla/deckrolla.py"
 }
