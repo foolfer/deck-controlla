@@ -16,6 +16,7 @@ DEST="${DECKPAD_HOME:-$HOME/.local/share/deckpad}"
 CONFIG_DIR="$HOME/.config/deckpad"
 OPTIONS="$CONFIG_DIR/options"
 APPS="$HOME/.local/share/applications"
+ICONS="$HOME/.local/share/icons/hicolor"
 LAUNCHER="$DEST/DeckPad"
 PYTHON=/usr/bin/python3
 [ -x "$PYTHON" ] || PYTHON=$(command -v python3)
@@ -83,13 +84,27 @@ Type=Application
 Name=$2
 Comment=$3
 Exec=$4
-Icon=input-gaming
+Icon=deckpad
 Terminal=false
 Categories=Game;
 EOF
 }
 
+install_icon() {
+    mkdir -p "$ICONS/scalable/apps" "$ICONS/256x256/apps"
+    cp "$DEST/assets/icon.svg" "$ICONS/scalable/apps/deckpad.svg" 2>/dev/null
+    cp "$DEST/assets/icon-256.png" "$ICONS/256x256/apps/deckpad.png" 2>/dev/null
+    command -v gtk-update-icon-cache >/dev/null && [ -f "$ICONS/index.theme" ] &&
+        gtk-update-icon-cache -q "$ICONS" 2>/dev/null
+    return 0
+}
+
+remove_icon() {
+    rm -f "$ICONS/scalable/apps/deckpad.svg" "$ICONS/256x256/apps/deckpad.png"
+}
+
 install_menu_entries() {
+    install_icon
     write_desktop_entry deckpad-settings.desktop "DeckPad Settings" \
         "Choose how the Steam Deck connects to the PC" "bash \"$DEST/deckpad/setup.sh\" settings"
     write_desktop_entry deckpad-repair.desktop "DeckPad Repair" \
@@ -143,6 +158,7 @@ copy_files() {  # copy_files SOURCE
         rm -rf "$DEST.new"
         mkdir -p "$DEST.new"
         cp -r "$src/install.sh" "$src/deckpad" "$DEST.new/" || return 1
+        [ -d "$src/assets" ] && cp -r "$src/assets" "$DEST.new/"
         [ -f "$src/README.md" ] && cp "$src/README.md" "$DEST.new/"
         rm -rf "$DEST.new/deckpad/__pycache__"
         rm -rf "$DEST"
@@ -179,6 +195,7 @@ You'll be asked for your Steam Deck password once." "Install" "Cancel" || exit 0
 
     local steam_msg
     if add_to_steam; then
+        "$PYTHON" "$DEST/deckpad/steam_art.py" install "$LAUNCHER" "$DEST/assets" >/dev/null 2>&1
         steam_msg="DeckPad is in your Steam library (under Non-Steam)."
     else
         steam_msg="Add DeckPad to Steam yourself: in Steam choose Games > Add a Non-Steam Game to My Library > Browse, and pick:
@@ -223,7 +240,9 @@ cmd_uninstall() {
     get_password || { ui_error "DeckPad was not removed (no password)."; exit 1; }
     as_root "$PYTHON" "$DEST/deckpad/deckpad.py" uninstall >/dev/null 2>&1 ||
         as_root "$PYTHON" "$HERE/deckpad.py" uninstall >/dev/null 2>&1
+    "$PYTHON" "$DEST/deckpad/steam_art.py" remove "$LAUNCHER" >/dev/null 2>&1
     rm -f "$APPS"/deckpad-*.desktop
+    remove_icon
     rm -rf "$CONFIG_DIR" "$HOME/.local/state/deckpad" "$HOME"/.local/state/deckpad*.log \
         "$HOME/.local/state/deckpad.started"
     rm -rf "$DEST"

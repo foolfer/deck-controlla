@@ -8,6 +8,8 @@
 # is open: it is driven by touch, so no buttons are taken away from the PC.
 
 STATUS_FILE="${STATUS_FILE:-/run/deckpad/status}"
+# Our icon once the installer has put it in place; a stock one otherwise.
+if [ -f "$HOME/.local/share/icons/hicolor/scalable/apps/deckpad.svg" ]; then APP_ICON=deckpad; else APP_ICON=input-gaming; fi
 APP_W=1200
 APP_H=760
 
@@ -123,7 +125,7 @@ show_main() {
                      --extra-button="Settings" --extra-button="Quit")
             [ "$(st state)" != error ] && buttons[0]=--extra-button="Start"
         fi
-        zenity --question --switch --icon=input-gaming --title="DeckPad" --width=$APP_W --height=$APP_H \
+        zenity --question --switch --icon="$APP_ICON" --title="DeckPad" --width=$APP_W --height=$APP_H \
             --text="$text" "${buttons[@]}" >"$out" 2>/dev/null &
         pid=$!
         while kill -0 "$pid" 2>/dev/null; do
@@ -152,6 +154,11 @@ screen_test_controls() {
     if ! svc_running; then
         ui_info "Start DeckPad first, then test the controls."
         return
+    fi
+    # The controller picture; if it can't open (no X11/cairo), the text view.
+    if command -v python3 >/dev/null && [ -f "$DECKPAD_DIR/tester.py" ] \
+            && python3 "$DECKPAD_DIR/tester.py" --parent "$$" 2>>"$LAUNCH_LOG"; then
+        return 0
     fi
     # A progress window is the only zenity window whose text can change
     # live; it is set to 100% so its OK button is enabled to close it.
@@ -271,7 +278,7 @@ screen_troubleshoot() {
     while true; do
         text=$(troubleshoot_text)
         out=$(mktemp)
-        zenity --question --switch --icon=input-gaming --title="DeckPad: Troubleshoot" \
+        zenity --question --switch --icon="$APP_ICON" --title="DeckPad: Troubleshoot" \
             --width=$APP_W --height=$APP_H --text="$text" \
             --extra-button="Restart DeckPad" --extra-button="Save report" \
             --extra-button="Back" >"$out" 2>/dev/null &

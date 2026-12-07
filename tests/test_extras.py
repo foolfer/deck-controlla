@@ -1,0 +1,127 @@
+import os
+import struct
+import sys
+import tempfile
+import time
+import unittest
+import zlib
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "deckpad"))
+import deckpad as d  # noqa: E402
+import steam_art  # noqa: E402
+import tester  # noqa: E402
+
+
+def vdf_shortcuts(entries):
+    """Binary shortcuts.vdf with the given entries (dicts of str/int)."""
+    out = b"\x00shortcuts\x00"
+    for i, e in enumerate(entries):
+        out += b"\x00" + str(i).encode() + b"\x00"
+        for k, v in e.items():
+            if isinstance(v, int):
+                out += b"\x02" + k.encode() + b"\x00" + struct.pack("<i", v)
+            else:
+                out += b"\x01" + k.encode() + b"\x00" + v.encode() + b"\x00"
+        out += b"\x00tags\x00\x08" + b"\x08"
+    return out + b"\x08\x08"
+
+
+class SteamArt(unittest.TestCase):
+    LAUNCHER = "/home/deck/.local/share/deckpad/DeckPad"
+
+    def write_vdf(self, entries):
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "shortcuts.vdf")
+        with open(path, "wb") as f:
+            f.write(vdf_shortcuts(entries))
+        return path
+
+    def test_appid_from_vdf(self):
+        path = self.write_vdf([
+            {"appid": -12345, "AppName": "Other", "Exe": '"/usr/bin/other"'},
+            {"appid": -2000000000, "AppName": "DeckPad", "Exe": '"%s"' % self.LAUNCHER},
+        ])
+        self.assertEqual(steam_art.shortcut_appids(path, self.LAUNCHER),
+                         [-2000000000 & 0xFFFFFFFF])
+
+    def test_appid_fallback(self):
+        exe = '"%s"' % self.LAUNCHER
+        path = self.write_vdf([{"AppName": "DeckPad", "Exe": exe}])
+        want = zlib.crc32((exe + "DeckPad").encode()) | 0x80000000
+        self.assertEqual(steam_art.shortcut_appids(path, self.LAUNCHER), [want])
+
+    def test_install_and_remove(self):
+        home = tempfile.mkdtemp()
+        user = os.path.join(home, ".local/share/Steam/userdata/123/config")
+        os.makedirs(user)
+        with open(os.path.join(user, "shortcuts.vdf"), "wb") as f:
+            f.write(vdf_shortcuts([{"appid": 77, "AppName": "DeckPad",
+                                    "Exe": '"%s"' % self.LAUNCHER}]))
+        assets = os.path.join(os.path.dirname(__file__), "..", "assets")
+        old = steam_art.STEAM_DIRS
+        steam_art.STEAM_DIRS = [os.path.join(home, ".local/share/Steam")]
+        try:
+            self.assertEqual(steam_art.main(["install", self.LAUNCHER, assets]), 0)
+            grid = os.path.join(user, "grid")
+            self.assertEqual(sorted(os.listdir(grid)),
+                             ["77.png", "77_hero.png", "77_icon.png", "77_logo.png", "77p.png"])
+            steam_art.main(["remove", self.LAUNCHER])
+            self.assertEqual(os.listdir(grid), [])
+        finally:
+            steam_art.STEAM_DIRS = old
+
+
+class LiveFile(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.old = d.Status.path
+        d.Status.path = os.path.join(self.dir, "status")
+        d.Status.last_live_write = 0.0
+        d.Status.live_pending = None
+
+    def tearDown(self):
+        d.Status.path = self.old
+
+    def test_rate_limit_keeps_last_state(self):
+        live = os.path.join(self.dir, "live")
+        self.assertFalse(d.Status.live((1, 2, 3, 4, 5, 6, 7)))
+        self.assertEqual(tester.read_live(live), (1, 2, 3, 4, 5, 6, 7))
+        # too soon: held back, then written by flush_live
+        self.assertTrue(d.Status.live((0, 0, 0, 0, 0, 0, 0)))
+        self.assertEqual(tester.read_live(live), (1, 2, 3, 4, 5, 6, 7))
+        time.sleep(0.02)
+        self.assertFalse(d.Status.flush_live())
+        self.assertEqual(tester.read_live(live), (0, 0, 0, 0, 0, 0, 0))
+
+    def test_reset_removes_it(self):
+        d.Status.live(d.NEUTRAL)
+        d.Status.reset(state="starting")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "live")))
+
+
+class Tester(unittest.TestCase):
+    def test_read_live_rejects_garbage(self):
+        path = os.path.join(tempfile.mkdtemp(), "live")
+        with open(path, "w") as f:
+            f.write("1 2 x\n")
+        self.assertIsNone(tester.read_live(path))
+        self.assertIsNone(tester.read_live(path + ".missing"))
+
+    def test_done_hit_area_scales(self):
+        t = tester.Tester(None, None)
+        self.assertTrue(t.hit_done(640, 728, 1280, 800))
+        self.assertTrue(t.hit_done(1280, 1456, 2560, 1600))
+        self.assertFalse(t.hit_done(100, 100, 1280, 800))
+
+    def test_snapshot_draws(self):
+        try:
+            tester.Lib(["cairo", "libcairo.so.2"], tester.CAIRO)
+        except OSError:
+            self.skipTest("no cairo")
+        out = os.path.join(tempfile.mkdtemp(), "t.png")
+        self.assertEqual(tester.main(["--snapshot", out, "--state", "4096 128 0 0 0 0 0"]), 0)
+        self.assertGreater(os.path.getsize(out), 10000)
+
+
+if __name__ == "__main__":
+    unittest.main()

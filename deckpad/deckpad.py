@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -699,10 +699,53 @@ class Status:
             cls.last_input_write = now
             cls.update(input=text)
 
+    # Raw state for the controller picture in "Test controls": its own tiny
+    # file, written up to 60 times a second. A change held back by the rate
+    # limit stays pending until flush_live() writes it.
+    live_pending = None
+    last_live_write = 0.0
+
+    @classmethod
+    def live_path(cls):
+        return os.path.join(os.path.dirname(cls.path), "live")
+
+    @classmethod
+    def live(cls, st):
+        cls.live_pending = st
+        return cls.flush_live()
+
+    @classmethod
+    def flush_live(cls):
+        """Writes the pending state if due. True while one is still pending."""
+        st = cls.live_pending
+        if st is None:
+            return False
+        now = time.monotonic()
+        if now - cls.last_live_write < 1 / 60.0:
+            return True
+        cls.last_live_write = now
+        cls.live_pending = None
+        path = cls.live_path()
+        if not os.access(os.path.dirname(path), os.W_OK):
+            return False
+        try:
+            with open(path + ".tmp", "w") as f:
+                f.write(" ".join(str(v) for v in st) + "\n")
+            os.chmod(path + ".tmp", 0o644)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass
+        return False
+
     @classmethod
     def reset(cls, **kw):
         with cls.lock:
             cls.fields = {}
+        cls.live_pending = None
+        try:
+            os.unlink(cls.live_path())
+        except OSError:
+            pass
         cls.update(**kw)
 
     @classmethod
@@ -1131,13 +1174,16 @@ def cmd_run(args):
               flush=True)
         started = time.monotonic()
         seen_input = warned = False
+        pending = False
         while True:
-            st = reader.wait(1.0)
+            st = reader.wait(0.02 if pending else 1.0)
+            pending = Status.flush_live()
             if reader.active is not None:
                 Status.update(pad=reader.active.name)
             if st is not None:
                 sink.push(st)
                 Status.input(pretty_state(st))
+                pending = Status.live(st)
                 if args.verbose:
                     print(describe_state(st), flush=True)
                 if not seen_input and st != NEUTRAL:

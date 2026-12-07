@@ -41,7 +41,7 @@ going to the PC while it's open. Its buttons:
 
 | Button | What it does |
 |---|---|
-| **Test controls** | Shows live what you press, including how far L2/R2 are pressed |
+| **Test controls** | A picture of the Deck whose buttons light up as you press them, with the sticks and how far L2/R2 are pressed |
 | **Troubleshoot** | Checks the BIOS setting, the cable/PC connection and the controls, says how to fix what's wrong, and can save a report for support |
 | **Settings** | Connection mode, swap X/Y, flip L2/R2, vibration; applied immediately |
 | **Stop DeckPad** | Stops the gamepad (then **Start** or **Quit**) |
@@ -118,6 +118,15 @@ settings; `test` or `check` as launch options run those diagnostics from Game
 Mode. Logs: `/run/deckpad/deckpad.log` (until reboot),
 `~/.local/state/deckpad.log`, `~/.local/state/deckpad-launch.log`; service
 status: `systemctl status deckpad.service deckpad.path`.
+
+### Artwork
+
+`assets/logo.svg` is the logo. `python3 assets/make_art.py` renders the app
+icon and the Steam library art (cover, banner, hero, logo) from it; the
+installer puts them on DeckPad's Steam shortcut and menu entries.
+`deckpad/tester.py` draws the Test controls screen (cairo + Xlib via ctypes,
+no extra packages); `python3 deckpad/tester.py --demo` shows it with fake
+input.
 
 ### Development
 
