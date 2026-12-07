@@ -77,6 +77,15 @@ Switch to Desktop Mode, open the application menu and start <b>Deckrolla Repair<
 
 LAUNCH_ARGS="$*"
 GUI=
+# "report": the Desktop Mode menu entry "Deckrolla Report a problem". It
+# keeps its own log so the log of the last real launch stays for the report.
+REPORT_MODE=
+if [ "$LAUNCH_ARGS" = report ]; then
+    REPORT_MODE=1
+    LAUNCH_LOG="$STATE/deckrolla-report.log"
+fi
+# Game Mode (gamescope) only shows X11 windows; GTK must not try Wayland.
+[ -n "$DISPLAY" ] && export GDK_BACKEND=x11
 if [ -z "$DECKROLLA_NO_GUI" ] && [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && command -v zenity >/dev/null \
         && [ -f "$DECKROLLA_DIR/app.sh" ]; then
     case "$LAUNCH_ARGS" in test*|check*) ;; *) GUI=1 ;; esac
@@ -85,7 +94,8 @@ fi
 if [ -z "$DECKROLLA_INNER" ]; then
     {
         echo "=== $(date) launch: $0 $*"
-        echo "DISPLAY=$DISPLAY WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_SESSION_TYPE=$XDG_SESSION_TYPE GUI=${GUI:-no}"
+        echo "DISPLAY=$DISPLAY WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_SESSION_TYPE=$XDG_SESSION_TYPE GDK_BACKEND=$GDK_BACKEND GUI=${GUI:-no}"
+        echo "zenity $(zenity --version 2>&1 | head -n1), bash $BASH_VERSION, Deckrolla $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DECKROLLA_DIR/deckrolla.py" 2>/dev/null)"
     } >"$LAUNCH_LOG"
     export DECKROLLA_INNER=1
     rm -f "$STARTED"
@@ -119,6 +129,10 @@ if [ -n "$GUI" ]; then
     . "$DECKROLLA_DIR/options.sh"
     # shellcheck source=app.sh
     . "$DECKROLLA_DIR/app.sh"
+    if [ -n "$REPORT_MODE" ]; then
+        report_problem
+        exit 0
+    fi
 fi
 
 if ! installed; then

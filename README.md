@@ -58,6 +58,7 @@ In Desktop Mode, open the application menu and look under **Deckrolla** (Games):
 |---|---|
 | **Deckrolla Settings** | How the Deck connects, swap X/Y, flip L2/R2, vibration |
 | **Deckrolla Repair** | Sets Deckrolla up again, e.g. after a SteamOS update |
+| **Deckrolla Report a problem** | Shows a QR code that opens a filled-in problem report on your phone, even if Deckrolla won't start in Game Mode |
 | **Deckrolla Update** | Downloads and installs the newest Deckrolla |
 | **Deckrolla Uninstall** | Removes Deckrolla |
 

@@ -111,6 +111,8 @@ install_menu_entries() {
         "Set Deckrolla up again (for example after a SteamOS update)" "bash \"$DEST/install.sh\""
     write_desktop_entry deckrolla-update.desktop "Deckrolla Update" \
         "Download and install the newest Deckrolla" "bash \"$DEST/install.sh\" --download"
+    write_desktop_entry deckrolla-report.desktop "Deckrolla Report a problem" \
+        "Send a problem report from your phone (shows a QR code)" "\"$LAUNCHER\" report"
     write_desktop_entry deckrolla-uninstall.desktop "Deckrolla Uninstall" \
         "Remove Deckrolla" "bash \"$DEST/deckrolla/setup.sh\" uninstall"
     command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null

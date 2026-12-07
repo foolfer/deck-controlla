@@ -110,8 +110,8 @@ $(dim "$([ "$MAIN_KIND" = running ] && echo "Your buttons and sticks go to the P
 
 # show_main: shows the main screen, redrawing it when the status changes.
 # Prints the tapped button's label.
-show_main() {
-    local out pid text
+show_main() {  # prints the tapped button, "Quit", or WINDOW_FAILED
+    local out pid text started rc
     out=$(mktemp)
     while true; do
         render_main
@@ -126,8 +126,9 @@ show_main() {
                      --extra-button="Settings" --extra-button="Quit")
             [ "$(st state)" != error ] && buttons[0]=--extra-button="Start"
         fi
+        started=$(date +%s)
         zenity --question --switch --icon="$APP_ICON" --title="Deckrolla" --width=$APP_W --height=$APP_H \
-            --text="$text" "${buttons[@]}" >"$out" 2>/dev/null &
+            --text="$text" "${buttons[@]}" >"$out" 2>>"$LAUNCH_LOG" &
         pid=$!
         while kill -0 "$pid" 2>/dev/null; do
             sleep 0.5
@@ -141,9 +142,16 @@ show_main() {
         done
         if [ -n "$pid" ]; then
             wait "$pid" 2>/dev/null
+            rc=$?
             local choice
             choice=$(head -n1 "$out")
             rm -f "$out"
+            # Gone within seconds without a tap: the window couldn't open.
+            if [ -z "$choice" ] && [ $(( $(date +%s) - started )) -lt 3 ]; then
+                echo "window: zenity exited with $rc after $(( $(date +%s) - started ))s without a tap" >>"$LAUNCH_LOG"
+                echo WINDOW_FAILED
+                return
+            fi
             # No label: the window was closed some other way; treat it as Quit.
             printf '%s\n' "${choice:-Quit}"
             return
@@ -412,7 +420,7 @@ save_report() {  # writes the full report; quiet unless asked to tell
         echo; echo "== Checks"; report_checks
         echo; echo "== status"; cat "$STATUS_FILE" 2>/dev/null
         echo; echo "== Deckrolla log"; cat /run/deckrolla/deckrolla.log 2>/dev/null || cat "$LOG" 2>/dev/null
-        echo; echo "== launcher log"; cat "$LAUNCH_LOG" 2>/dev/null
+        echo; echo "== launcher log"; cat "$STATE/deckrolla-launch.log" 2>/dev/null
     } >"$f" 2>&1
     [ "$1" = quiet ] && return
     ui_info "Saved a report to <b>$(esc "${f#"$HOME"/}")</b> in your home folder.
@@ -431,6 +439,9 @@ report_problem() {
         echo "Mode: $(st mode), link: $(st link) $(st speed), state: $(st state) $(st error)"
         echo
         report_checks
+        echo
+        echo "== Launcher"
+        grep -v '^ *$' "$STATE/deckrolla-launch.log" 2>/dev/null | tail -n 12
         echo
         echo "== Log"
         { cat /run/deckrolla/deckrolla.log 2>/dev/null || cat "$LOG" 2>/dev/null; } | tail -n 40
@@ -525,11 +536,28 @@ screen_settings() {
     fi
 }
 
+# The window can't be shown: keep the gamepad running without it until the
+# game is closed in Steam (or the service stops by itself).
+run_without_window() {
+    echo "window: couldn't open the Deckrolla window; the gamepad keeps running without it" >>"$LAUNCH_LOG"
+    while [ -e "$REQ" ]; do sleep 1; done
+}
+
 app_main() {
-    local choice
+    local choice failures=0
     update_check_start
     while true; do
         choice=$(show_main)
+        if [ "$choice" = WINDOW_FAILED ]; then
+            failures=$((failures + 1))
+            if [ "$failures" -ge 2 ]; then
+                run_without_window
+                return 0
+            fi
+            sleep 1
+            continue
+        fi
+        failures=0
         case "$choice" in
             "Screen off") screen_off ;;
             "Test controls") screen_test_controls ;;
