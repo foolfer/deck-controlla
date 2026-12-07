@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 
-VERSION = "2.1.4"
+VERSION = "1.0.0"
 
 # --------------------------------------------------------------------------
 # Linux evdev

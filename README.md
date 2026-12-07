@@ -1,12 +1,27 @@
+![Deckrolla](assets/steam-wide.png)
+
 # Deckrolla
 
 Use your **Steam Deck as a wired gamepad for your PC**. Plug in a USB-C cable
 and the PC sees a game controller. Nothing needs to be installed on the PC.
 
-- **Wired, low latency:** no Wi-Fi, no streaming.
+- **Wired, low latency:** no Wi-Fi, no streaming, 1 ms polling.
 - **Your Steam Input layouts work:** back buttons, remaps and gyro bindings
   from the Deck carry over.
-- **No terminal:** install, settings and updates are all point-and-click.
+- **No terminal:** install, settings, updates and problem reports are all
+  point-and-click (or tap-and-scan).
+
+<p align="center">
+  <img src="docs/images/main-window.png" width="720" alt="The Deckrolla screen on the Deck: Connected, with Screen off, Test controls, Troubleshoot, Settings and Stop Deckrolla buttons">
+</p>
+
+## What you need
+
+- A **Steam Deck** (LCD or OLED) running **SteamOS 3**.
+- A **USB-C cable that carries data** (a charge-only cable won't work). A
+  USB-C to USB-A cable is fine if your PC has no USB-C port.
+- A **Windows PC**. Steam on the PC is recommended (see
+  [On the PC](#on-the-pc)), but not required.
 
 ## Install (once, about 2 minutes)
 
@@ -50,6 +65,30 @@ going to the PC while it's open. Its buttons:
 While Deckrolla runs, the Deck's USB-C port is the gamepad, so a dock or USB
 stick on that port won't work until you quit Deckrolla.
 
+<p align="center">
+  <img src="docs/images/test-controls.png" width="640" alt="Test controls: a drawing of the Deck whose buttons light up as they are pressed">
+</p>
+
+## On the PC
+
+There is nothing to install on the PC: Windows recognises the Deck as a USB
+gamepad on its own (it appears as **Deckrolla Gamepad**).
+
+- **Games on Steam:** just play. Steam on the PC translates the gamepad for
+  every game, like it does for other controllers. If a game doesn't react, open
+  **Steam → Settings → Controller** on the PC and turn on support for
+  **generic gamepads** (the exact name varies between Steam versions). The
+  first time, Steam may ask you to set the controller up; the standard layout
+  is right.
+- **Games outside Steam** (Xbox app, Epic, Xbox Cloud Gaming in a browser…):
+  many of these only understand Xbox controllers. Either add the game (or the
+  browser) to Steam with **Games → Add a Non-Steam Game** and start it from
+  Steam, so Steam translates the gamepad; or try the experimental **Xbox 360
+  controller** mode in Deckrolla's Settings.
+- **Check that it works:** press Win + R, type `joy.cpl` and press Enter. The
+  Deck is listed there, and its **Properties** show the buttons and sticks
+  react.
+
 ## Settings, repair, update, uninstall
 
 In Desktop Mode, open the application menu and look under **Deckrolla** (Games):
@@ -83,6 +122,8 @@ In Desktop Mode, open the application menu and look under **Deckrolla** (Games):
 - **X and Y are swapped:** swap them in **Deckrolla Settings**.
 - **No input reaches the PC:** in Game Mode, open Deckrolla's controller settings
   and pick the **Gamepad** template.
+- **Deckrolla won't start in Game Mode,** or anything else: use **Report a
+  problem** (below). It also works from the Desktop Mode menu.
 
 **Reporting a problem:** in Deckrolla, tap **Troubleshoot → Report a
 problem** and scan the QR code with your phone. It opens a new GitHub issue
@@ -90,6 +131,31 @@ with Deckrolla's report already filled in; check it and tap **Submit**. No
 typing on the Deck, and nothing is sent until you submit. The full report is
 also saved as `Deckrolla-report.txt` on the desktop. Ideas and requests:
 [open an issue](https://github.com/foolfer/deck-controlla/issues/new/choose).
+
+<p align="center">
+  <img src="docs/images/report-a-problem.png" width="640" alt="Report a problem: a QR code to scan with a phone, and the steps to send the report">
+</p>
+
+## Questions
+
+**Is it safe? Can I remove it?** Deckrolla only changes the Deck's USB port
+while it runs; quit it and the port works as before. **Deckrolla Uninstall**
+removes everything it installed. The BIOS setting from step 1 can stay on: the
+port still charges and works with docks.
+
+**Do I need DeckJoy?** No. Deckrolla replaces it and cleans up DeckJoy's
+leftovers on its own.
+
+**Bluetooth?** Not yet; it's planned
+([#4](https://github.com/foolfer/deck-controlla/issues/4)). For now Deckrolla
+is wired only.
+
+**How do I update?** Desktop Mode → application menu → **Deckrolla Update**.
+**Troubleshoot** in Game Mode also tells you when a new version is out.
+Your settings are kept.
+
+**Mac or Linux PC?** The generic gamepad is a standard USB HID gamepad, so
+other systems should see it too, but only Windows is tested.
 
 ## How it works
 
@@ -143,8 +209,22 @@ python3 -m unittest discover -s tests
 ```
 
 The installer downloads `https://github.com/foolfer/deck-controlla/archive/refs/heads/main.tar.gz`
-(override with `DECKROLLA_REPO`, `DECKROLLA_REF` or `DECKROLLA_URL`), so releases
-are whatever is on `main`.
+(override with `DECKROLLA_REPO`, `DECKROLLA_REF` or `DECKROLLA_URL`), so `main`
+is always the current release. Tagged versions are listed under
+[Releases](https://github.com/foolfer/deck-controlla/releases).
+
+### Under the hood
+
+- Python standard library only, no packages to install on the Deck or the PC.
+- Linux USB gadget stack through configfs: a HID gamepad, or an Xbox 360
+  controller over FunctionFS, with rumble passed back to the Deck.
+- Reads Steam Input's virtual pad through evdev; a systemd path unit starts the
+  root service on request, so the Steam shortcut itself never needs root.
+- The on-Deck screens (controller test, status, report) are drawn with cairo
+  and Xlib through ctypes, and work inside Game Mode's gamescope compositor.
+- A small built-in QR code encoder (`deckrolla/qr.py`) turns a diagnostic
+  report into a pre-filled GitHub issue link.
+- Unit tests: `python3 -m unittest discover -s tests`.
 
 ## License
 

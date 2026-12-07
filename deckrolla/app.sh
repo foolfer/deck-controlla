@@ -9,14 +9,19 @@
 
 STATUS_FILE="${STATUS_FILE:-/run/deckrolla/status}"
 # Our icon once the installer has put it in place; a stock one otherwise.
-if [ -f "$HOME/.local/share/icons/hicolor/scalable/apps/deckrolla.svg" ]; then APP_ICON=deckrolla; else APP_ICON=input-gaming; fi
+# zenity 4 takes a file path, which works even when the icon theme cache
+# doesn't know our icon yet; zenity 3 only takes a name.
+APP_ICON_DIR="$HOME/.local/share/icons/hicolor"
+if [ -f "$APP_ICON_DIR/scalable/apps/deckrolla.svg" ]; then APP_ICON=deckrolla; else APP_ICON=input-gaming; fi
+APP_ICON_FILE="$APP_ICON"
+[ -f "$APP_ICON_DIR/256x256/apps/deckrolla.png" ] && APP_ICON_FILE="$APP_ICON_DIR/256x256/apps/deckrolla.png"
 # zenity 4 calls the dialog icon option --icon, zenity 3 --icon-name; older
 # versions may lack --switch (no OK/Cancel buttons). Use what this one has.
 ZENITY_OPTS=()
 _zenity_help=$(zenity --help-question 2>&1)
 case "$_zenity_help" in *--switch*) ZENITY_OPTS+=(--switch) ;; esac
 case "$_zenity_help" in
-    *--icon=*) ZENITY_OPTS+=(--icon="$APP_ICON") ;;
+    *--icon=*) ZENITY_OPTS+=(--icon="$APP_ICON_FILE") ;;
     *--icon-name=*) ZENITY_OPTS+=(--icon-name="$APP_ICON") ;;
 esac
 unset _zenity_help
