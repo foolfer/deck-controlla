@@ -3,8 +3,8 @@ import struct
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "deckpad"))
-import deckpad as d  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "deckrolla"))
+import deckrolla as d  # noqa: E402
 
 
 def steam_pad_mapper(**kw):

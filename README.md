@@ -1,4 +1,7 @@
-# DeckPad
+# Deckrolla
+
+*Formerly DeckPad. Installing Deckrolla replaces DeckPad and keeps your
+settings; remove the old DeckPad entry from your Steam library afterwards.*
 
 Use your **Steam Deck as a wired gamepad for your PC**. Plug in a USB-C cable
 and the PC sees a game controller. Nothing needs to be installed on the PC.
@@ -15,28 +18,28 @@ and the PC sees a game controller. Nothing needs to be installed on the PC.
    **Setup Utility → Advanced → USB Configuration → USB Dual Role Device →
    DRD**, then save and exit.
 2. Switch to **Desktop Mode** (Steam button → Power → Switch to Desktop).
-3. Right-click **[Install DeckPad.desktop](https://github.com/foolfer/deck-controlla/raw/main/Install%20DeckPad.desktop)**,
+3. Right-click **[Install Deckrolla.desktop](https://github.com/foolfer/deck-controlla/raw/main/Install%20Deckrolla.desktop)**,
    choose **Save Link As…**, and save it to Downloads. Then double-click it in
    your Downloads folder. If you're asked whether to run it, choose
    **Continue** or **Execute**.
 4. Follow the dialogs. You'll be asked for your Deck's password once. If you
    never set one, the installer helps you set it.
 
-DeckPad is now in your Steam library, under *Non-Steam*.
+Deckrolla is now in your Steam library, under *Non-Steam*.
 
 ## Play
 
 1. In **Game Mode**, connect the Deck to the PC with a USB-C cable that
    carries data (not a charge-only cable).
-2. Start **DeckPad** from your library. The gamepad starts right away and the
-   DeckPad screen shows what's happening: *Plug the Deck into your PC* →
+2. Start **Deckrolla** from your library. The gamepad starts right away and the
+   Deckrolla screen shows what's happening: *Plug the Deck into your PC* →
    *Connected ✓*.
 3. On the PC, the Deck shows up as a gamepad. Steam on the PC can translate it
    for any game, the same way it handles other controllers.
-4. When you're done, quit DeckPad like any game (or tap **Stop DeckPad**). The
+4. When you're done, quit Deckrolla like any game (or tap **Stop Deckrolla**). The
    USB port goes back to normal.
 
-The DeckPad screen is operated by **touch**, so every button and stick keeps
+The Deckrolla screen is operated by **touch**, so every button and stick keeps
 going to the PC while it's open. Its buttons:
 
 | Button | What it does |
@@ -45,21 +48,21 @@ going to the PC while it's open. Its buttons:
 | **Test controls** | A picture of the Deck whose buttons light up as you press them, with the sticks and how far L2/R2 are pressed |
 | **Troubleshoot** | Checks the BIOS setting, SteamOS support, leftovers from DeckJoy, the cable/PC connection and its speed, the controls, L2/R2 and vibration, and whether an update is out. Says how to fix what's wrong; can flip L2/R2, test vibration and save a report for support |
 | **Settings** | Connection mode, swap X/Y, flip L2/R2, vibration; applied immediately |
-| **Stop DeckPad** | Stops the gamepad (then **Start** or **Quit**) |
+| **Stop Deckrolla** | Stops the gamepad (then **Start** or **Quit**) |
 
-While DeckPad runs, the Deck's USB-C port is the gamepad, so a dock or USB
-stick on that port won't work until you quit DeckPad.
+While Deckrolla runs, the Deck's USB-C port is the gamepad, so a dock or USB
+stick on that port won't work until you quit Deckrolla.
 
 ## Settings, repair, update, uninstall
 
-In Desktop Mode, open the application menu and look under **DeckPad** (Games):
+In Desktop Mode, open the application menu and look under **Deckrolla** (Games):
 
 | Entry | What it does |
 |---|---|
-| **DeckPad Settings** | How the Deck connects, swap X/Y, flip L2/R2, vibration |
-| **DeckPad Repair** | Sets DeckPad up again, e.g. after a SteamOS update |
-| **DeckPad Update** | Downloads and installs the newest DeckPad |
-| **DeckPad Uninstall** | Removes DeckPad |
+| **Deckrolla Settings** | How the Deck connects, swap X/Y, flip L2/R2, vibration |
+| **Deckrolla Repair** | Sets Deckrolla up again, e.g. after a SteamOS update |
+| **Deckrolla Update** | Downloads and installs the newest Deckrolla |
+| **Deckrolla Uninstall** | Removes Deckrolla |
 
 **Connection modes** (in Settings):
 
@@ -71,64 +74,64 @@ In Desktop Mode, open the application menu and look under **DeckPad** (Games):
 
 ## Troubleshooting
 
-- **"DeckPad needs to be set up again"** when starting it: a SteamOS update
-  removed its system part. Run **DeckPad Repair** in Desktop Mode.
+- **"Deckrolla needs to be set up again"** when starting it: a SteamOS update
+  removed its system part. Run **Deckrolla Repair** in Desktop Mode.
 - **The PC doesn't react:** check the cable carries data, try another USB port
   on the PC (rear ports are best), and check the BIOS setting from step 1.
 - **L2/R2 act backwards** (braking accelerates, triggers read as pressed at
-  rest): tap **Troubleshoot → Flip L2 / R2** (or flip them in **DeckPad Settings**).
-- **Coming from DeckJoy:** DeckPad frees the USB port from DeckJoy's leftover
+  rest): tap **Troubleshoot → Flip L2 / R2** (or flip them in **Deckrolla Settings**).
+- **Coming from DeckJoy:** Deckrolla frees the USB port from DeckJoy's leftover
   setup by itself when it starts.
-- **X and Y are swapped:** swap them in **DeckPad Settings**.
-- **No input reaches the PC:** in Game Mode, open DeckPad's controller settings
+- **X and Y are swapped:** swap them in **Deckrolla Settings**.
+- **No input reaches the PC:** in Game Mode, open Deckrolla's controller settings
   and pick the **Gamepad** template.
 
-When asking for help, tap **Troubleshoot → Save report** in DeckPad and
-attach `DeckPad-report.txt`, which appears on the desktop in Desktop Mode.
+When asking for help, tap **Troubleshoot → Save report** in Deckrolla and
+attach `Deckrolla-report.txt`, which appears on the desktop in Desktop Mode.
 
 ## How it works
 
 ```
-Deck controls -> Steam Input -> virtual gamepad (evdev) -> deckpad.py (root service)
+Deck controls -> Steam Input -> virtual gamepad (evdev) -> deckrolla.py (root service)
     -> USB device mode (configfs: FunctionFS or HID gadget) -> USB-C cable -> PC
 ```
 
-- `deckpad/deckpad.py` is a single standard-library Python file. It reads
+- `deckrolla/deckrolla.py` is a single standard-library Python file. It reads
   Steam Input's virtual pad and presents a USB gadget: a generic HID gamepad,
   or an Xbox 360 controller (FunctionFS) that Windows drives with its built-in
   driver.
-- The installer copies it to `/etc/deckpad` and sets up `deckpad.service` plus
-  `deckpad.path`. The Steam shortcut (`~/.local/share/deckpad/DeckPad`) runs
+- The installer copies it to `/etc/deckrolla` and sets up `deckrolla.service` plus
+  `deckrolla.path`. The Steam shortcut (`~/.local/share/deckrolla/Deckrolla`) runs
   without root: it writes a request file that the path unit watches, and the
   service runs only while the game does.
-- User files live in `~/.local/share/deckpad` (program),
-  `~/.config/deckpad/options` (settings) and `~/.local/state/` (logs), which
+- User files live in `~/.local/share/deckrolla` (program),
+  `~/.config/deckrolla/options` (settings) and `~/.local/state/` (logs), which
   SteamOS updates keep.
 
 ### Command line (advanced)
 
-`sudo python3 ~/.local/share/deckpad/deckpad/deckpad.py <command>`:
+`sudo python3 ~/.local/share/deckrolla/deckrolla/deckrolla.py <command>`:
 
 | Command | What it does |
 |---|---|
 | `check` | Diagnoses BIOS/USB mode, kernel support, gamepads found, install state |
-| `test` | Shows the buttons/sticks DeckPad reads, without USB |
+| `test` | Shows the buttons/sticks Deckrolla reads, without USB |
 | `run` | Starts the gamepad (`--mode hid\|xinput\|auto`, `--swap-xy`, `--invert-triggers`, `--no-rumble`, `-v`) |
 | `install` / `uninstall` | Sets up / removes the system service |
 
-Steam launch options on the DeckPad shortcut are added after the saved
+Steam launch options on the Deckrolla shortcut are added after the saved
 settings; `test` or `check` as launch options run those diagnostics from Game
-Mode. Logs: `/run/deckpad/deckpad.log` (until reboot),
-`~/.local/state/deckpad.log`, `~/.local/state/deckpad-launch.log`; service
-status: `systemctl status deckpad.service deckpad.path`.
+Mode. Logs: `/run/deckrolla/deckrolla.log` (until reboot),
+`~/.local/state/deckrolla.log`, `~/.local/state/deckrolla-launch.log`; service
+status: `systemctl status deckrolla.service deckrolla.path`.
 
 ### Artwork
 
 `assets/logo.svg` is the logo. `python3 assets/make_art.py` renders the app
 icon and the Steam library art (cover, banner, hero, logo) from it; the
-installer puts them on DeckPad's Steam shortcut and menu entries.
-`deckpad/tester.py` draws the Test controls screen (cairo + Xlib via ctypes,
-no extra packages); `python3 deckpad/tester.py --demo` shows it with fake
+installer puts them on Deckrolla's Steam shortcut and menu entries.
+`deckrolla/tester.py` draws the Test controls screen (cairo + Xlib via ctypes,
+no extra packages); `python3 deckrolla/tester.py --demo` shows it with fake
 input.
 
 ### Development
@@ -138,5 +141,10 @@ python3 -m unittest discover -s tests
 ```
 
 The installer downloads `https://github.com/foolfer/deck-controlla/archive/refs/heads/main.tar.gz`
-(override with `DECKPAD_REPO`, `DECKPAD_REF` or `DECKPAD_URL`), so releases
+(override with `DECKROLLA_REPO`, `DECKROLLA_REF` or `DECKROLLA_URL`), so releases
 are whatever is on `main`.
+
+## License
+
+[MIT](LICENSE): free to use, change and share, including commercially; keep
+the copyright notice.

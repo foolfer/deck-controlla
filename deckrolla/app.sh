@@ -1,4 +1,4 @@
-# DeckPad window for Game Mode (zenity, touch-operated).
+# Deckrolla window for Game Mode (zenity, touch-operated).
 #
 # Sourced by the launcher, which provides:
 #   svc_start    ask the service to start the gamepad (with saved settings)
@@ -7,9 +7,9 @@
 # The gamepad keeps sending the Deck's controls to the PC while this window
 # is open: it is driven by touch, so no buttons are taken away from the PC.
 
-STATUS_FILE="${STATUS_FILE:-/run/deckpad/status}"
+STATUS_FILE="${STATUS_FILE:-/run/deckrolla/status}"
 # Our icon once the installer has put it in place; a stock one otherwise.
-if [ -f "$HOME/.local/share/icons/hicolor/scalable/apps/deckpad.svg" ]; then APP_ICON=deckpad; else APP_ICON=input-gaming; fi
+if [ -f "$HOME/.local/share/icons/hicolor/scalable/apps/deckrolla.svg" ]; then APP_ICON=deckrolla; else APP_ICON=input-gaming; fi
 APP_W=1200
 APP_H=760
 
@@ -56,18 +56,18 @@ render_main() {
   1. Power the Deck off.
   2. Hold <b>Volume Up</b> and press <b>Power</b>, choose <b>Setup Utility</b>.
   3. <b>Advanced → USB Configuration → USB Dual Role Device</b>: set <b>DRD</b>.
-  4. Save and exit, then start DeckPad again." ;;
+  4. Save and exit, then start Deckrolla again." ;;
                     kernel)
                         title="⚠  This mode isn't available on this SteamOS"
                         body="Open <b>Settings</b> and switch <b>Connect as</b> to the other option, then tap <b>Try again</b>." ;;
                     *)
-                        title="⚠  DeckPad couldn't start"
+                        title="⚠  Deckrolla couldn't start"
                         body="$(esc "$(st message)")
 
 Tap <b>Troubleshoot</b> for help." ;;
                 esac ;;
             *)
-                title="DeckPad is stopped"
+                title="Deckrolla is stopped"
                 body="Tap <b>Start</b> to use your Deck as a gamepad again." ;;
         esac
     else
@@ -80,7 +80,7 @@ Tap <b>Troubleshoot</b> for help." ;;
                     configured)
                         title="✓  Connected"
                         if [ "$(st no_input)" = 1 ]; then
-                            body="Your PC sees DeckPad, but <b>no controls are reaching it</b> from the Deck.
+                            body="Your PC sees Deckrolla, but <b>no controls are reaching it</b> from the Deck.
 Tap <b>Troubleshoot</b> to fix it."
                         elif [ "$(mode_desc)" = "Generic gamepad" ]; then
                             body="Your PC sees a <b>gamepad</b>. Use it with Steam on the PC, which translates it for any game."
@@ -89,7 +89,7 @@ Tap <b>Troubleshoot</b> to fix it."
                         fi ;;
                     suspended)
                         title="PC is asleep"
-                        body="Wake the PC up; DeckPad reconnects by itself." ;;
+                        body="Wake the PC up; Deckrolla reconnects by itself." ;;
                     attached|powered|default|addressed)
                         title="Connecting to your PC…"
                         body="If this takes more than a few seconds, tap <b>Troubleshoot</b>." ;;
@@ -104,7 +104,7 @@ A USB port on the back of the PC works best." ;;
 
 <span size='large'>$body</span>
 
-$(dim "Mode: $(mode_desc)")$(newer=$(update_available) && printf '\n%s' "$(dim "DeckPad $newer is available: run DeckPad Update in Desktop Mode.")")
+$(dim "Mode: $(mode_desc)")$(newer=$(update_available) && printf '\n%s' "$(dim "Deckrolla $newer is available: run Deckrolla Update in Desktop Mode.")")
 $(dim "$([ "$MAIN_KIND" = running ] && echo "Your buttons and sticks go to the PC while this screen is open. Tap Screen off to play in the dark. ")Tap the buttons below.")"
 }
 
@@ -120,13 +120,13 @@ show_main() {
         if [ "$MAIN_KIND" = running ]; then
             buttons=(--extra-button="Screen off" --extra-button="Test controls"
                      --extra-button="Troubleshoot" --extra-button="Settings"
-                     --extra-button="Stop DeckPad")
+                     --extra-button="Stop Deckrolla")
         else
             buttons=(--extra-button="Try again" --extra-button="Troubleshoot"
                      --extra-button="Settings" --extra-button="Quit")
             [ "$(st state)" != error ] && buttons[0]=--extra-button="Start"
         fi
-        zenity --question --switch --icon="$APP_ICON" --title="DeckPad" --width=$APP_W --height=$APP_H \
+        zenity --question --switch --icon="$APP_ICON" --title="Deckrolla" --width=$APP_W --height=$APP_H \
             --text="$text" "${buttons[@]}" >"$out" 2>/dev/null &
         pid=$!
         while kill -0 "$pid" 2>/dev/null; do
@@ -153,12 +153,12 @@ show_main() {
 
 screen_test_controls() {
     if ! svc_running; then
-        ui_info "Start DeckPad first, then test the controls."
+        ui_info "Start Deckrolla first, then test the controls."
         return
     fi
     # The controller picture; if it can't open (no X11/cairo), the text view.
-    if command -v python3 >/dev/null && [ -f "$DECKPAD_DIR/tester.py" ] \
-            && python3 "$DECKPAD_DIR/tester.py" --parent "$$" 2>>"$LAUNCH_LOG"; then
+    if command -v python3 >/dev/null && [ -f "$DECKROLLA_DIR/tester.py" ] \
+            && python3 "$DECKROLLA_DIR/tester.py" --parent "$$" 2>>"$LAUNCH_LOG"; then
         return 0
     fi
     # A progress window is the only zenity window whose text can change
@@ -173,7 +173,7 @@ screen_test_controls() {
                 "${input// | /\\n}" || break
             sleep 0.1
         done
-    } | zenity --progress --no-cancel --title="DeckPad: Test controls" --width=900 \
+    } | zenity --progress --no-cancel --title="Deckrolla: Test controls" --width=900 \
         --text="Press buttons and move the sticks." 2>/dev/null
     return 0
 }
@@ -182,7 +182,7 @@ screen_test_controls() {
 # while $REQ_DIR/dark exists. A tap anywhere brings the screen back.
 screen_off() {
     : >"$REQ_DIR/dark"
-    python3 "$DECKPAD_DIR/tester.py" --blank --parent "$$" 2>>"$LAUNCH_LOG"
+    python3 "$DECKROLLA_DIR/tester.py" --blank --parent "$$" 2>>"$LAUNCH_LOG"
     local rc=$?
     rm -f "$REQ_DIR/dark"
     [ $rc = 0 ] || ui_info "The screen can't be turned off here."
@@ -223,7 +223,7 @@ kmod_ok() {
 other_gadgets_bound() {
     local g out=
     for g in /sys/kernel/config/usb_gadget/*; do
-        [ -d "$g" ] && [ "${g##*/}" != deckpad ] && [ -n "$(cat "$g/UDC" 2>/dev/null)" ] &&
+        [ -d "$g" ] && [ "${g##*/}" != deckrolla ] && [ -n "$(cat "$g/UDC" 2>/dev/null)" ] &&
             out="$out ${g##*/}"
     done
     echo "${out# }"
@@ -232,20 +232,20 @@ other_gadgets_bound() {
 # ---------------------------------------------------------------- updates
 
 UPDATE_FILE="$REQ_DIR/latest-version"
-DECKPAD_RAW="https://raw.githubusercontent.com/${DECKPAD_REPO:-foolfer/deck-controlla}/${DECKPAD_REF:-main}"
+DECKROLLA_RAW="https://raw.githubusercontent.com/${DECKROLLA_REPO:-foolfer/deck-controlla}/${DECKROLLA_REF:-main}"
 
 local_version() {
-    sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DECKPAD_DIR/deckpad.py" 2>/dev/null | head -n1
+    sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DECKROLLA_DIR/deckrolla.py" 2>/dev/null | head -n1
 }
 
 # Looks up the newest version in the background, at most every 6 hours.
 update_check_start() {
-    [ -n "$DECKPAD_NO_UPDATE_CHECK" ] && return
+    [ -n "$DECKROLLA_NO_UPDATE_CHECK" ] && return
     if [ -f "$UPDATE_FILE" ] && [ -z "$(find "$UPDATE_FILE" -mmin +360 2>/dev/null)" ]; then
         return
     fi
     (
-        v=$(curl -fsS --max-time 8 "$DECKPAD_RAW/deckpad/deckpad.py" 2>/dev/null |
+        v=$(curl -fsS --max-time 8 "$DECKROLLA_RAW/deckrolla/deckrolla.py" 2>/dev/null |
             sed -n 's/^VERSION = "\(.*\)"/\1/p' | head -n1)
         printf '%s\n' "$v" >"$UPDATE_FILE.tmp" && mv -f "$UPDATE_FILE.tmp" "$UPDATE_FILE"
     ) >/dev/null 2>&1 &
@@ -271,11 +271,11 @@ render_troubleshoot() {
     mode=$OPT_MODE
     [ -n "$running" ] && [ -n "$(st mode)" ] && [ "$(st mode)" != auto ] && mode=$(st mode)
 
-    if [ -f /etc/deckpad/deckpad.py ] && systemctl is-active --quiet deckpad.path; then
-        check_line ok "DeckPad is installed"
+    if [ -f /etc/deckrolla/deckrolla.py ] && systemctl is-active --quiet deckrolla.path; then
+        check_line ok "Deckrolla is installed"
     else
-        check_line bad "DeckPad's system part is missing" \
-            "In Desktop Mode, open the application menu and run <b>DeckPad Repair</b>."
+        check_line bad "Deckrolla's system part is missing" \
+            "In Desktop Mode, open the application menu and run <b>Deckrolla Repair</b>."
     fi
 
     local need=usb_f_hid label="Generic gamepad"
@@ -283,7 +283,7 @@ render_troubleshoot() {
     if [ -n "$running" ] && [ "$(st state)" = running ]; then
         check_line ok "SteamOS supports this mode ($label)"
     elif [ ! -d "/lib/modules/$(uname -r)" ]; then
-        :  # can't tell from here; DeckPad reports it when it starts
+        :  # can't tell from here; Deckrolla reports it when it starts
     elif ! kmod_ok libcomposite; then
         check_line bad "This SteamOS has no USB gadget support" \
             "A SteamOS update removed it. Save a report and ask for help."
@@ -300,7 +300,7 @@ render_troubleshoot() {
         check_line bad "USB device mode is off" \
             "BIOS: hold Volume Up + Power → Setup Utility → Advanced → USB Configuration → USB Dual Role Device → <b>DRD</b>."
     else
-        check_line wait "USB device mode" "Checked when DeckPad starts."
+        check_line wait "USB device mode" "Checked when Deckrolla starts."
     fi
 
     released=$(st released)
@@ -309,11 +309,11 @@ render_troubleshoot() {
             "Probably left behind by DeckJoy. Nothing to do."
     elif [ -z "$running" ] && others=$(other_gadgets_bound) && [ -n "$others" ]; then
         check_line warn "Another program holds the USB port ($others)" \
-            "Probably DeckJoy. DeckPad frees it when it starts."
+            "Probably DeckJoy. Deckrolla frees it when it starts."
     fi
 
     if [ -z "$running" ]; then
-        check_line wait "Connection to the PC" "DeckPad isn't running. Tap Back, then Start."
+        check_line wait "Connection to the PC" "Deckrolla isn't running. Tap Back, then Start."
     else
         case "$link" in
             configured)
@@ -327,7 +327,7 @@ render_troubleshoot() {
                 else
                     check_line ok "Connected to the PC${speed:+ ($speed)}"
                 fi ;;
-            addressed) check_line warn "The PC found DeckPad but didn't accept it" \
+            addressed) check_line warn "The PC found Deckrolla but didn't accept it" \
                 "Open <b>Settings</b> and switch <b>Connect as</b> to the other option." ;;
             attached|powered|default) check_line wait "Connecting to the PC…" ;;
             suspended) check_line warn "The PC is asleep" "Wake it up." ;;
@@ -336,10 +336,10 @@ render_troubleshoot() {
         esac
 
         if [ "$input_seen" = 1 ]; then
-            check_line ok "The Deck's controls reach DeckPad"
+            check_line ok "The Deck's controls reach Deckrolla"
         elif [ "$no_input" = 1 ]; then
-            check_line bad "The Deck's controls don't reach DeckPad" \
-                "Press the Steam button → Controller settings for DeckPad → choose the <b>Gamepad</b> layout."
+            check_line bad "The Deck's controls don't reach Deckrolla" \
+                "Press the Steam button → Controller settings for Deckrolla → choose the <b>Gamepad</b> layout."
         else
             check_line wait "The Deck's controls" "Press any button to check."
         fi
@@ -358,7 +358,7 @@ render_troubleshoot() {
     stuck=$(st trig_stuck)
     if [ -n "$running" ] && [ -n "$stuck" ]; then
         check_line warn "${stuck//,/ and } read as pressed even when released" \
-            "Check DeckPad's controller layout in Steam (Steam button → Controller settings)."
+            "Check Deckrolla's controller layout in Steam (Steam button → Controller settings)."
     elif [ "$mode" = hid ]; then
         check_line ok "L2 / R2: $([ "$OPT_INVERT" = 1 ] && echo flipped || echo normal)" \
             "If the PC sees them pressed when you let go (braking accelerates), tap <b>Flip L2 / R2</b>."
@@ -378,29 +378,29 @@ render_troubleshoot() {
     local newer mine
     mine=$(local_version)
     if newer=$(update_available); then
-        check_line warn "DeckPad $newer is available (you have $mine)" \
-            "In Desktop Mode, open the application menu and run <b>DeckPad Update</b>."
+        check_line warn "Deckrolla $newer is available (you have $mine)" \
+            "In Desktop Mode, open the application menu and run <b>Deckrolla Update</b>."
     elif [ -n "$(head -n1 "$UPDATE_FILE" 2>/dev/null)" ]; then
-        check_line ok "DeckPad $mine is up to date"
+        check_line ok "Deckrolla $mine is up to date"
     fi
 }
 
 save_report() {
     local dir="$HOME/Desktop" f
     [ -d "$dir" ] || dir=$HOME
-    f="$dir/DeckPad-report.txt"
+    f="$dir/Deckrolla-report.txt"
     {
-        echo "DeckPad report, $(date)"
-        echo "Version: $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DECKPAD_DIR/deckpad.py" 2>/dev/null)"
+        echo "Deckrolla report, $(date)"
+        echo "Version: $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DECKROLLA_DIR/deckrolla.py" 2>/dev/null)"
         echo "SteamOS: $(sed -n 's/^PRETTY_NAME=//p; s/^VERSION_ID=//p' /etc/os-release 2>/dev/null | tr '\n' ' ')"
         echo "Kernel: $(uname -r)"
         echo "Settings: $(head -n1 "$OPTIONS_FILE" 2>/dev/null)"
         echo "USB controllers: $(ls /sys/class/udc 2>/dev/null | tr '\n' ' ')"
         for r in /sys/class/usb_role/*/role; do [ -f "$r" ] && echo "USB role $r: $(cat "$r")"; done
-        echo "Service: path=$(systemctl is-active deckpad.path 2>&1) service=$(systemctl is-active deckpad.service 2>&1)"
+        echo "Service: path=$(systemctl is-active deckrolla.path 2>&1) service=$(systemctl is-active deckrolla.service 2>&1)"
         echo
         echo "== status"; cat "$STATUS_FILE" 2>/dev/null
-        echo; echo "== DeckPad log"; cat /run/deckpad/deckpad.log 2>/dev/null || cat "$LOG" 2>/dev/null
+        echo; echo "== Deckrolla log"; cat /run/deckrolla/deckrolla.log 2>/dev/null || cat "$LOG" 2>/dev/null
         echo; echo "== launcher log"; cat "$LAUNCH_LOG" 2>/dev/null
     } >"$f" 2>&1
     ui_info "Saved a report to <b>$(esc "${f#"$HOME"/}")</b> in your home folder.
@@ -433,9 +433,9 @@ test_vibration() {
         ok) ui_info "The Deck should have vibrated just now.
 
 If it did, the Deck's side works: when a PC game rumbles, the Deck vibrates too. If it didn't, check that vibration is turned on for controllers in the Deck's settings." ;;
-        nopad) ui_info "DeckPad hasn't found the Deck's controls yet. Press a button, then try again." ;;
-        unsupported) ui_info "Steam's virtual controller doesn't accept vibration right now. Try restarting DeckPad." ;;
-        *) ui_info "The vibration test didn't run. Make sure DeckPad is running, then try again." ;;
+        nopad) ui_info "Deckrolla hasn't found the Deck's controls yet. Press a button, then try again." ;;
+        unsupported) ui_info "Steam's virtual controller doesn't accept vibration right now. Try restarting Deckrolla." ;;
+        *) ui_info "The vibration test didn't run. Make sure Deckrolla is running, then try again." ;;
     esac
 }
 
@@ -444,7 +444,7 @@ screen_troubleshoot() {
     update_check_start
     while true; do
         text=$(troubleshoot_text)
-        buttons=(--extra-button="Restart DeckPad")
+        buttons=(--extra-button="Restart Deckrolla")
         opt_load
         if svc_running && [ "$(st mode)" = xinput ]; then
             buttons+=(--extra-button="Test vibration")
@@ -453,7 +453,7 @@ screen_troubleshoot() {
         fi
         buttons+=(--extra-button="Save report" --extra-button="Back")
         out=$(mktemp)
-        zenity --question --switch --icon="$APP_ICON" --title="DeckPad: Troubleshoot" \
+        zenity --question --switch --icon="$APP_ICON" --title="Deckrolla: Troubleshoot" \
             --width=$APP_W --height=$APP_H --text="$text" "${buttons[@]}" >"$out" 2>/dev/null &
         pid=$!
         # redraw when the checks change (e.g. the cable gets plugged in)
@@ -467,7 +467,7 @@ screen_troubleshoot() {
         wait "$pid" 2>/dev/null
         choice=$(head -n1 "$out"); rm -f "$out"
         case "$choice" in
-            "Restart DeckPad") busy_restart ;;
+            "Restart Deckrolla") busy_restart ;;
             "Flip L2 / R2") flip_triggers ;;
             "Test vibration") test_vibration ;;
             "Save report") save_report ;;
@@ -479,9 +479,9 @@ screen_troubleshoot() {
 busy_restart() {
     ( svc_stop; svc_start ) &
     local pid=$!
-    ( while kill -0 $pid 2>/dev/null; do echo "# Restarting DeckPad…"; sleep 0.3; done ) |
-        zenity --progress --pulsate --auto-close --no-cancel --title="DeckPad" \
-            --width=480 --text="Restarting DeckPad…" 2>/dev/null
+    ( while kill -0 $pid 2>/dev/null; do echo "# Restarting Deckrolla…"; sleep 0.3; done ) |
+        zenity --progress --pulsate --auto-close --no-cancel --title="Deckrolla" \
+            --width=480 --text="Restarting Deckrolla…" 2>/dev/null
     wait $pid 2>/dev/null
 }
 
@@ -502,7 +502,7 @@ app_main() {
             "Troubleshoot") screen_troubleshoot ;;
             "Settings") screen_settings ;;
             "Start"|"Try again") busy_restart ;;
-            "Stop DeckPad") svc_stop ;;
+            "Stop Deckrolla") svc_stop ;;
             *) return 0 ;;  # Quit
         esac
     done

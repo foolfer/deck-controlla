@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""DeckPad "Test controls" screen: a drawing of the Deck whose buttons light
+"""Deckrolla "Test controls" screen: a drawing of the Deck whose buttons light
 up as they are pressed, with the sticks and L2/R2 shown live.
 
 Standard library only: it draws with cairo and opens its window with Xlib
 through ctypes (both are part of SteamOS, which needs them for its own
-dialogs). It reads the state the DeckPad service writes to /run/deckpad/live
+dialogs). It reads the state the Deckrolla service writes to /run/deckrolla/live
 ("buttons lt rt lx ly rx ry", XInput layout).
 
     python3 tester.py [--live FILE] [--parent PID] [--demo]
@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOGO_CANDIDATES = [os.path.join(HERE, "..", "assets", "logo-wide.png"),
                    os.path.join(HERE, "assets", "logo-wide.png")]
 
-# XInput button bits (same as deckpad.py)
+# XInput button bits (same as deckrolla.py)
 XB_UP, XB_DOWN, XB_LEFT, XB_RIGHT = 0x0001, 0x0002, 0x0004, 0x0008
 XB_START, XB_BACK, XB_LS, XB_RS = 0x0010, 0x0020, 0x0040, 0x0080
 XB_LB, XB_RB, XB_GUIDE = 0x0100, 0x0200, 0x0400
@@ -488,7 +488,7 @@ def alive(pid):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--live", default=os.environ.get("DECKPAD_LIVE", "/run/deckpad/live"))
+    ap.add_argument("--live", default=os.environ.get("DECKROLLA_LIVE", "/run/deckrolla/live"))
     ap.add_argument("--parent", type=int, default=0, help="exit when this process ends")
     ap.add_argument("--demo", action="store_true", help="animate fake input")
     ap.add_argument("--blank", action="store_true",
@@ -538,7 +538,7 @@ def main(argv=None):
     width, height = W, H
     win = x.XCreateSimpleWindow(dpy, root, 0, 0, width, height, 0, 0,
                                 0 if args.blank else 0x0A0C10)
-    x.XStoreName(dpy, win, b"DeckPad: Screen off" if args.blank else b"DeckPad: Test controls")
+    x.XStoreName(dpy, win, b"Deckrolla: Screen off" if args.blank else b"Deckrolla: Test controls")
     # Fullscreen (gamescope does that anyway; a desktop WM needs asking).
     net_state = x.XInternAtom(dpy, b"_NET_WM_STATE", 0)
     fullscreen = (UL * 1)(x.XInternAtom(dpy, b"_NET_WM_STATE_FULLSCREEN", 0))

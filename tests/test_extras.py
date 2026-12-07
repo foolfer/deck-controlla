@@ -6,8 +6,8 @@ import time
 import unittest
 import zlib
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "deckpad"))
-import deckpad as d  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "deckrolla"))
+import deckrolla as d  # noqa: E402
 import steam_art  # noqa: E402
 import tester  # noqa: E402
 
@@ -27,7 +27,7 @@ def vdf_shortcuts(entries):
 
 
 class SteamArt(unittest.TestCase):
-    LAUNCHER = "/home/deck/.local/share/deckpad/DeckPad"
+    LAUNCHER = "/home/deck/.local/share/deckrolla/Deckrolla"
 
     def write_vdf(self, entries):
         tmp = tempfile.mkdtemp()
@@ -39,15 +39,15 @@ class SteamArt(unittest.TestCase):
     def test_appid_from_vdf(self):
         path = self.write_vdf([
             {"appid": -12345, "AppName": "Other", "Exe": '"/usr/bin/other"'},
-            {"appid": -2000000000, "AppName": "DeckPad", "Exe": '"%s"' % self.LAUNCHER},
+            {"appid": -2000000000, "AppName": "Deckrolla", "Exe": '"%s"' % self.LAUNCHER},
         ])
         self.assertEqual(steam_art.shortcut_appids(path, self.LAUNCHER),
                          [-2000000000 & 0xFFFFFFFF])
 
     def test_appid_fallback(self):
         exe = '"%s"' % self.LAUNCHER
-        path = self.write_vdf([{"AppName": "DeckPad", "Exe": exe}])
-        want = zlib.crc32((exe + "DeckPad").encode()) | 0x80000000
+        path = self.write_vdf([{"AppName": "Deckrolla", "Exe": exe}])
+        want = zlib.crc32((exe + "Deckrolla").encode()) | 0x80000000
         self.assertEqual(steam_art.shortcut_appids(path, self.LAUNCHER), [want])
 
     def test_install_and_remove(self):
@@ -55,7 +55,7 @@ class SteamArt(unittest.TestCase):
         user = os.path.join(home, ".local/share/Steam/userdata/123/config")
         os.makedirs(user)
         with open(os.path.join(user, "shortcuts.vdf"), "wb") as f:
-            f.write(vdf_shortcuts([{"appid": 77, "AppName": "DeckPad",
+            f.write(vdf_shortcuts([{"appid": 77, "AppName": "Deckrolla",
                                     "Exe": '"%s"' % self.LAUNCHER}]))
         assets = os.path.join(os.path.dirname(__file__), "..", "assets")
         old = steam_art.STEAM_DIRS
@@ -108,12 +108,12 @@ class Checks(unittest.TestCase):
 
     def test_other_gadgets_released(self):
         root = tempfile.mkdtemp()
-        for name, udc in (("deckpad", "x"), ("deckjoy", "fe800000.usb"), ("idle", "")):
+        for name, udc in (("deckrolla", "x"), ("deckjoy", "fe800000.usb"), ("idle", "")):
             os.makedirs(os.path.join(root, "usb_gadget", name))
             with open(os.path.join(root, "usb_gadget", name, "UDC"), "w") as f:
                 f.write(udc + "\n")
         old = d.CONFIGFS, d.GADGET
-        d.CONFIGFS, d.GADGET = root, root + "/usb_gadget/deckpad"
+        d.CONFIGFS, d.GADGET = root, root + "/usb_gadget/deckrolla"
         try:
             self.assertEqual(d.other_gadgets(), [("deckjoy", "fe800000.usb"), ("idle", "")])
             self.assertEqual(d.release_other_gadgets(), ["deckjoy"])
@@ -191,6 +191,18 @@ class BacklightTest(unittest.TestCase):
         bl = d.Backlight(tempfile.mkdtemp())
         bl.set_dark(True)
         self.assertFalse(bl.dark)
+
+
+class Legacy(unittest.TestCase):
+    def test_removes_old_units(self):
+        units = tempfile.mkdtemp()
+        for u in d.LEGACY_UNITS:
+            open(os.path.join(units, u), "w").close()
+        calls = []
+        self.assertTrue(d.remove_legacy(units, lambda cmd, **kw: calls.append(cmd)))
+        self.assertEqual(os.listdir(units), [])
+        self.assertIn(["systemctl", "disable", "--now", d.LEGACY_NAME + ".path"], calls)
+        self.assertNotEqual(d.LEGACY_NAME, "deckrolla")
 
 
 class Tester(unittest.TestCase):

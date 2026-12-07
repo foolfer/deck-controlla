@@ -1,7 +1,7 @@
-# DeckPad settings: load/save ~/.config/deckpad/options and the settings
+# Deckrolla settings: load/save ~/.config/deckrolla/options and the settings
 # screen. Sourced after ui.sh by setup.sh and app.sh.
 
-OPTIONS_FILE="${OPTIONS_FILE:-$HOME/.config/deckpad/options}"
+OPTIONS_FILE="${OPTIONS_FILE:-$HOME/.config/deckrolla/options}"
 
 L_MODE_HID="Generic gamepad (works with Steam on the PC)"
 L_MODE_XBOX="Xbox 360 controller (experimental)"
@@ -51,7 +51,7 @@ settings_dialog() {
 
     if [ "$(ui_backend)" = zenity ]; then
         local out
-        out=$(zenity --forms --title="DeckPad Settings" --width=640 \
+        out=$(zenity --forms --title="Deckrolla Settings" --width=640 \
             --text="Tap Save to apply the changes." \
             --add-combo="Connect as" --combo-values="$(_combo "$mode" "$L_MODE_HID" "$L_MODE_XBOX")" \
             --add-combo="L2 / R2 triggers" --combo-values="$(_combo "$invert" Normal Flipped)" \

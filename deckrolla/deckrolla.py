@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DeckPad: use a Steam Deck as a wired USB gamepad for a PC.
+"""Deckrolla: use a Steam Deck as a wired USB gamepad for a PC.
 
 The Deck's USB-C port is switched into USB *device* mode and presents itself
 to the PC as an Xbox 360 controller (XInput). Windows drives it with its own
@@ -15,9 +15,9 @@ standard library, so there is nothing to install on SteamOS.
 
 Commands (most need root):
     check      diagnose USB device mode, kernel support and gamepads
-    test       print the buttons/sticks DeckPad reads (no USB needed)
+    test       print the buttons/sticks Deckrolla reads (no USB needed)
     run        start the USB gamepad (Ctrl+C or closing the game stops it)
-    install    copy DeckPad to /etc/deckpad and allow password-less start
+    install    copy Deckrolla to /etc/deckrolla and allow password-less start
     uninstall  remove what install added
 """
 
@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.8.0"
+VERSION = "2.0.0"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -562,9 +562,9 @@ def pack_hid(st, invert_triggers=False):
 # --------------------------------------------------------------------------
 
 CONFIGFS = "/sys/kernel/config"
-GADGET = CONFIGFS + "/usb_gadget/deckpad"
-FFS_NAME = "deckpad"
-FFS_MOUNT = "/run/deckpad-ffs"
+GADGET = CONFIGFS + "/usb_gadget/deckrolla"
+FFS_NAME = "deckrolla"
+FFS_MOUNT = "/run/deckrolla-ffs"
 BIOS_HINT = (
     "The Deck's USB port is not in device mode. Turn on USB device mode in the BIOS:\n"
     "  power off, hold Volume Up + press Power -> Setup Utility -> Advanced ->\n"
@@ -669,13 +669,13 @@ UDC_STATE_HELP = {
 
 
 class Status:
-    """Machine-readable state for the DeckPad window (key=value lines).
+    """Machine-readable state for the Deckrolla window (key=value lines).
 
-    Written to /run/deckpad/status by the root service; the window in Game
+    Written to /run/deckrolla/status by the root service; the window in Game
     Mode polls it. Writes are atomic and skipped when nothing changed.
     """
 
-    path = os.environ.get("DECKPAD_STATUS", "/run/deckpad/status")
+    path = os.environ.get("DECKROLLA_STATUS", "/run/deckrolla/status")
     lock = threading.Lock()
     fields = {}
     last_input_write = 0.0
@@ -876,7 +876,7 @@ def create_gadget(mode):
     else:
         ids = {"idVendor": "0x1209", "idProduct": "0x0d3c", "bcdDevice": "0x0100",
                "bDeviceClass": "0x00", "bDeviceSubClass": "0x00", "bDeviceProtocol": "0x00"}
-        product = "DeckPad Gamepad"
+        product = "Deckrolla Gamepad"
     ids["bcdUSB"] = "0x0200"
     for k, v in ids.items():
         _write("%s/%s" % (GADGET, k), v)
@@ -889,13 +889,13 @@ def create_gadget(mode):
         except OSError:
             pass
     os.makedirs(GADGET + "/strings/0x409")
-    _write(GADGET + "/strings/0x409/manufacturer", "DeckPad")
+    _write(GADGET + "/strings/0x409/manufacturer", "Deckrolla")
     _write(GADGET + "/strings/0x409/product", product)
-    _write(GADGET + "/strings/0x409/serialnumber", "DECKPAD0001")
+    _write(GADGET + "/strings/0x409/serialnumber", "DECKROLLA0001")
     os.makedirs(GADGET + "/configs/c.1/strings/0x409")
     _write(GADGET + "/configs/c.1/MaxPower", "500")
     _write(GADGET + "/configs/c.1/bmAttributes", "0xa0")
-    _write(GADGET + "/configs/c.1/strings/0x409/configuration", "DeckPad")
+    _write(GADGET + "/configs/c.1/strings/0x409/configuration", "Deckrolla")
 
     if mode == "xinput":
         modprobe("usb_f_fs")
@@ -1219,7 +1219,7 @@ class TriggerWatch:
 
 
 class Backlight:
-    """Turns the Deck's screen backlight down while the DeckPad window asks
+    """Turns the Deck's screen backlight down while the Deckrolla window asks
     for it (Screen off), and always back up afterwards."""
 
     def __init__(self, base="/sys/class/backlight"):
@@ -1254,8 +1254,8 @@ class Backlight:
 
 
 def rumble_test_path():
-    """The file the DeckPad window creates to ask for a vibration test."""
-    req = os.environ.get("DECKPAD_REQUEST")
+    """The file the Deckrolla window creates to ask for a vibration test."""
+    req = os.environ.get("DECKROLLA_REQUEST")
     return os.path.join(os.path.dirname(req), "rumble-test") if req else None
 
 
@@ -1307,7 +1307,7 @@ def cmd_run(args):
             sink.on_rumble = rumbler.set
         reader.rescan()
         if not reader.pads:
-            print("Waiting for a gamepad... (launch DeckPad from Game Mode so "
+            print("Waiting for a gamepad... (launch Deckrolla from Game Mode so "
                   "Steam Input is active)", flush=True)
         print("Running. Close this game (or press Ctrl+C) to give the USB port back.",
               flush=True)
@@ -1341,7 +1341,7 @@ def cmd_run(args):
                 warned = True
                 Status.update(no_input=1)
                 print("No button presses seen from the Deck yet. If you pressed buttons, "
-                      "Steam Input isn't sending them to DeckPad: set the DeckPad "
+                      "Steam Input isn't sending them to Deckrolla: set the Deckrolla "
                       "shortcut's controller layout to the 'Gamepad' template. "
                       "Gamepads found: %s" % (", ".join(
                           "%s (%04x:%04x)" % (p.name, p.vendor, p.product)
@@ -1408,7 +1408,7 @@ def _module_status(name):
 
 def cmd_check(args):
     ok = True
-    print("DeckPad %s, kernel %s, Python %s" % (
+    print("Deckrolla %s, kernel %s, Python %s" % (
         VERSION, os.uname().release, sys.version.split()[0]))
     for mod in ("libcomposite", "usb_f_fs", "usb_f_hid"):
         status = _module_status(mod)
@@ -1438,7 +1438,7 @@ def cmd_check(args):
         unreadable = [p for p in glob.glob("/dev/input/event*") if not os.access(p, os.R_OK)]
         print("  gamepad: none found%s" % (" (run with sudo)" if unreadable else ""))
     reader.close()
-    installed = os.path.exists(INSTALL_DIR + "/deckpad.py") and _unit_active(PATH_UNIT)
+    installed = os.path.exists(INSTALL_DIR + "/deckrolla.py") and _unit_active(PATH_UNIT)
     print("  installed for Game Mode: %s" % ("yes" if installed else "no (run install.sh)"))
     print("Looks good." if ok else "Problems found, see above.")
     return 0 if ok else 1
@@ -1454,14 +1454,19 @@ def cmd_check(args):
 # deletes the file when it ends.
 # --------------------------------------------------------------------------
 
-INSTALL_DIR = "/etc/deckpad"
+INSTALL_DIR = "/etc/deckrolla"
 PYTHON = "/usr/bin/python3"
-SERVICE_UNIT = "deckpad.service"
-PATH_UNIT = "deckpad.path"
+SERVICE_UNIT = "deckrolla.service"
+PATH_UNIT = "deckrolla.path"
 UNIT_DIR = "/etc/systemd/system"
-RUN_DIR = "/run/deckpad"
-SERVE_LOG = RUN_DIR + "/deckpad.log"
-OLD_SUDOERS = "/etc/sudoers.d/deckpad"
+RUN_DIR = "/run/deckrolla"
+SERVE_LOG = RUN_DIR + "/deckrolla.log"
+# Deckrolla was called DeckPad up to version 1.8; its system part is
+# removed when Deckrolla is installed.
+LEGACY_NAME = "deck" + "pad"
+LEGACY_UNITS = (LEGACY_NAME + ".path", LEGACY_NAME + ".service")
+LEGACY_FILES = ("/etc/sudoers.d/" + LEGACY_NAME, "/etc/sudoers.d/deckrolla")
+LEGACY_DIRS = ("/etc/" + LEGACY_NAME, "/run/" + LEGACY_NAME)
 
 
 def _unit_active(unit):
@@ -1500,7 +1505,7 @@ def read_request(path):
 
 
 def cmd_serve(args):
-    """Started by systemd when the Game Mode launcher asks for DeckPad."""
+    """Started by systemd when the Game Mode launcher asks for Deckrolla."""
     need_root()
     os.makedirs(RUN_DIR, exist_ok=True)
     os.chmod(RUN_DIR, 0o755)
@@ -1525,7 +1530,7 @@ def cmd_serve(args):
             os.kill(os.getpid(), signal.SIGTERM)
 
         threading.Thread(target=watchdog, daemon=True).start()
-        os.environ["DECKPAD_REQUEST"] = os.path.abspath(args.request)
+        os.environ["DECKROLLA_REQUEST"] = os.path.abspath(args.request)
         try:
             sub_args = build_parser().parse_args([cmd] + opts)
         except SystemExit:
@@ -1554,7 +1559,7 @@ def cmd_install(args):
         pw = pwd.getpwnam(user)
     except KeyError:
         sys.exit("Unknown user %r" % user)
-    request_dir = os.path.join(pw.pw_dir, ".local/state/deckpad")
+    request_dir = os.path.join(pw.pw_dir, ".local/state/deckrolla")
     request = request_dir + "/request"
     for d in (os.path.join(pw.pw_dir, ".local"), os.path.join(pw.pw_dir, ".local/state"),
               request_dir):
@@ -1563,14 +1568,14 @@ def cmd_install(args):
             os.chown(d, pw.pw_uid, pw.pw_gid)
 
     os.makedirs(INSTALL_DIR, exist_ok=True)
-    target = INSTALL_DIR + "/deckpad.py"
+    target = INSTALL_DIR + "/deckrolla.py"
     shutil.copyfile(os.path.abspath(__file__), target)
     os.chown(target, 0, 0)
     os.chmod(target, 0o755)
 
     service = (
         "[Unit]\n"
-        "Description=DeckPad: Steam Deck as a USB gamepad\n"
+        "Description=Deckrolla: Steam Deck as a USB gamepad\n"
         "\n"
         "[Service]\n"
         "Type=simple\n"
@@ -1579,7 +1584,7 @@ def cmd_install(args):
         "TimeoutStopSec=5\n" % (PYTHON, target, request))
     path = (
         "[Unit]\n"
-        "Description=Start DeckPad when its Game Mode launcher asks\n"
+        "Description=Start Deckrolla when its Game Mode launcher asks\n"
         "\n"
         "[Path]\n"
         "PathExists=%s\n"
@@ -1590,8 +1595,7 @@ def cmd_install(args):
     for name, text in ((SERVICE_UNIT, service), (PATH_UNIT, path)):
         with open(os.path.join(UNIT_DIR, name), "w") as f:
             f.write(text)
-    if os.path.exists(OLD_SUDOERS):  # from version 1.0
-        os.unlink(OLD_SUDOERS)
+    remove_legacy()
     if os.path.lexists(request):
         os.unlink(request)
     subprocess.run(["systemctl", "daemon-reload"], check=True)
@@ -1600,8 +1604,31 @@ def cmd_install(args):
     subprocess.run(["systemctl", "enable", PATH_UNIT], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["systemctl", "restart", PATH_UNIT], check=True)
-    print("Installed %s and the DeckPad service for user '%s'." % (target, user))
+    print("Installed %s and the Deckrolla service for user '%s'." % (target, user))
     return 0
+
+
+def remove_legacy(unit_dir=UNIT_DIR, run=subprocess.run):
+    """Removes what DeckPad (Deckrolla's old name) installed. Returns True if
+    there was anything."""
+    found = False
+    for unit in LEGACY_UNITS:
+        if os.path.exists(os.path.join(unit_dir, unit)):
+            found = True
+            run(["systemctl", "disable", "--now", unit],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            os.unlink(os.path.join(unit_dir, unit))
+    for path in LEGACY_FILES:
+        if os.path.exists(path):
+            found = True
+            os.unlink(path)
+    for d in LEGACY_DIRS:
+        if os.path.isdir(d):
+            found = True
+            shutil.rmtree(d, ignore_errors=True)
+    if found:
+        print("Removed the old DeckPad service (Deckrolla's previous name).")
+    return found
 
 
 def cmd_uninstall(args):
@@ -1610,7 +1637,7 @@ def cmd_uninstall(args):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["systemctl", "stop", SERVICE_UNIT], stderr=subprocess.DEVNULL)
     for path in (os.path.join(UNIT_DIR, PATH_UNIT), os.path.join(UNIT_DIR, SERVICE_UNIT),
-                 OLD_SUDOERS, INSTALL_DIR + "/deckpad.py"):
+                 INSTALL_DIR + "/deckrolla.py"):
         if os.path.exists(path):
             os.unlink(path)
     subprocess.run(["systemctl", "daemon-reload"], stderr=subprocess.DEVNULL)
@@ -1637,7 +1664,7 @@ def build_parser():
                      help="hid mode: flip L2/R2 if the PC reads them as pressed at rest")
     run.add_argument("-v", "--verbose", action="store_true", help="print every input change")
     run.set_defaults(func=cmd_run)
-    test = sub.add_parser("test", help="show the input DeckPad reads")
+    test = sub.add_parser("test", help="show the input Deckrolla reads")
     test.add_argument("--swap-xy", action="store_true")
     test.set_defaults(func=cmd_test)
     sub.add_parser("check", help="diagnose the setup").set_defaults(func=cmd_check)

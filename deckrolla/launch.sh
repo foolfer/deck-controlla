@@ -1,53 +1,53 @@
 #!/bin/bash
-# DeckPad launcher. The installer adds it to Steam as a non-Steam game;
-# start it from Game Mode. The gamepad starts right away and the DeckPad
+# Deckrolla launcher. The installer adds it to Steam as a non-Steam game;
+# start it from Game Mode. The gamepad starts right away and the Deckrolla
 # window shows its status, with Test controls, Troubleshoot and Settings.
-# Closing the game (or "Stop DeckPad" + "Quit") gives the USB port back.
+# Closing the game (or "Stop Deckrolla" + "Quit") gives the USB port back.
 #
-# It needs no sudo: it asks the DeckPad system service (set up by the
+# It needs no sudo: it asks the Deckrolla system service (set up by the
 # installer) to start, by writing a request file the service watches.
 #
-# Options come from ~/.config/deckpad/options (DeckPad Settings), followed
+# Options come from ~/.config/deckrolla/options (Deckrolla Settings), followed
 # by the shortcut's Steam launch options, if any ("test" or "check" as
 # launch options run those diagnostics in a terminal instead).
 #
-# Logs: ~/.local/state/deckpad.log         (DeckPad output, last run)
-#       ~/.local/state/deckpad-launch.log  (how the launcher started)
+# Logs: ~/.local/state/deckrolla.log         (Deckrolla output, last run)
+#       ~/.local/state/deckrolla-launch.log  (how the launcher started)
 
 # Steam injects its overlay into every game; useless here, and it only
 # prints "wrong ELF class" warnings.
 unset LD_PRELOAD
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
-if [ -f "$SELF_DIR/deckpad/app.sh" ]; then DECKPAD_DIR="$SELF_DIR/deckpad"; else DECKPAD_DIR="$SELF_DIR"; fi
+if [ -f "$SELF_DIR/deckrolla/app.sh" ]; then DECKROLLA_DIR="$SELF_DIR/deckrolla"; else DECKROLLA_DIR="$SELF_DIR"; fi
 STATE="$HOME/.local/state"
-REQ_DIR="$STATE/deckpad"
+REQ_DIR="$STATE/deckrolla"
 REQ="$REQ_DIR/request"
-LOG="$STATE/deckpad.log"
-LAUNCH_LOG="$STATE/deckpad-launch.log"
-STARTED="$STATE/deckpad.started"
-SERVICE_LOG=/run/deckpad/deckpad.log
+LOG="$STATE/deckrolla.log"
+LAUNCH_LOG="$STATE/deckrolla-launch.log"
+STARTED="$STATE/deckrolla.started"
+SERVICE_LOG=/run/deckrolla/deckrolla.log
 mkdir -p "$REQ_DIR"
 
 # ---------------------------------------------------------------- service
 
 svc_running() {  # true while the gamepad is running or starting
     [ -e "$REQ" ] || return 1
-    systemctl is-active --quiet deckpad.service && return 0
+    systemctl is-active --quiet deckrolla.service && return 0
     # just requested: give the service a few seconds to come up
     [ $(( $(date +%s) - $(stat -c %Y "$REQ" 2>/dev/null || echo 0) )) -lt 5 ]
 }
 
 svc_start() {  # returns 0 once the service runs (or ended on its own)
     local options args state
-    options=$(head -n1 "$HOME/.config/deckpad/options" 2>/dev/null)
+    options=$(head -n1 "$HOME/.config/deckrolla/options" 2>/dev/null)
     case "$LAUNCH_ARGS" in
         test*|check*) args="$LAUNCH_ARGS" ;;
         *) args="$options $LAUNCH_ARGS" ;;
     esac
     printf '%s\n%s\n' "$$" "$args" >"$REQ.tmp" && mv -f "$REQ.tmp" "$REQ"
     for _ in $(seq 1 40); do
-        state=$(systemctl is-active deckpad.service 2>/dev/null)
+        state=$(systemctl is-active deckrolla.service 2>/dev/null)
         if [ "$state" = active ] || [ "$state" = activating ] || [ ! -e "$REQ" ]; then
             sleep 0.3
             return 0
@@ -60,34 +60,34 @@ svc_start() {  # returns 0 once the service runs (or ended on its own)
 svc_stop() {
     rm -f "$REQ"
     for _ in $(seq 1 40); do
-        systemctl is-active --quiet deckpad.service || return 0
+        systemctl is-active --quiet deckrolla.service || return 0
         sleep 0.25
     done
 }
 
 installed() {
-    [ -f /etc/deckpad/deckpad.py ] && systemctl is-active --quiet deckpad.path
+    [ -f /etc/deckrolla/deckrolla.py ] && systemctl is-active --quiet deckrolla.path
 }
 
-NOT_INSTALLED="DeckPad needs to be set up again (a SteamOS update can remove its system part).
+NOT_INSTALLED="Deckrolla needs to be set up again (a SteamOS update can remove its system part).
 
-Switch to Desktop Mode, open the application menu and start <b>DeckPad Repair</b>. Then come back and start DeckPad again."
+Switch to Desktop Mode, open the application menu and start <b>Deckrolla Repair</b>. Then come back and start Deckrolla again."
 
 # ---------------------------------------------------------------- start
 
 LAUNCH_ARGS="$*"
 GUI=
-if [ -z "$DECKPAD_NO_GUI" ] && [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && command -v zenity >/dev/null \
-        && [ -f "$DECKPAD_DIR/app.sh" ]; then
+if [ -z "$DECKROLLA_NO_GUI" ] && [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && command -v zenity >/dev/null \
+        && [ -f "$DECKROLLA_DIR/app.sh" ]; then
     case "$LAUNCH_ARGS" in test*|check*) ;; *) GUI=1 ;; esac
 fi
 
-if [ -z "$DECKPAD_INNER" ]; then
+if [ -z "$DECKROLLA_INNER" ]; then
     {
         echo "=== $(date) launch: $0 $*"
         echo "DISPLAY=$DISPLAY WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_SESSION_TYPE=$XDG_SESSION_TYPE GUI=${GUI:-no}"
     } >"$LAUNCH_LOG"
-    export DECKPAD_INNER=1
+    export DECKROLLA_INNER=1
     rm -f "$STARTED"
     # Without the window, show the output in a terminal. In Game Mode
     # Konsole doesn't always start; if it doesn't, run without a window.
@@ -96,7 +96,7 @@ if [ -z "$DECKPAD_INNER" ]; then
         konsole --hide-menubar --hide-tabbar -e "$0" "$@" >>"$LAUNCH_LOG" 2>&1
         echo "konsole exited with $?" >>"$LAUNCH_LOG"
         [ -f "$STARTED" ] && exit 0
-        echo "konsole did not run DeckPad; running without a window" >>"$LAUNCH_LOG"
+        echo "konsole did not run Deckrolla; running without a window" >>"$LAUNCH_LOG"
     fi
     [ -n "$GUI" ] || exec "$0" "$@" </dev/null >>"$LAUNCH_LOG" 2>&1
     exec >>"$LAUNCH_LOG" 2>&1
@@ -114,16 +114,16 @@ pause_and_exit() {
 
 if [ -n "$GUI" ]; then
     # shellcheck source=ui.sh
-    . "$DECKPAD_DIR/ui.sh"
+    . "$DECKROLLA_DIR/ui.sh"
     # shellcheck source=options.sh
-    . "$DECKPAD_DIR/options.sh"
+    . "$DECKROLLA_DIR/options.sh"
     # shellcheck source=app.sh
-    . "$DECKPAD_DIR/app.sh"
+    . "$DECKROLLA_DIR/app.sh"
 fi
 
 if ! installed; then
     if [ -n "$GUI" ]; then
-        zenity --error --title=DeckPad --width=900 --text="<span size='x-large'><b>DeckPad needs a repair</b></span>
+        zenity --error --title=Deckrolla --width=900 --text="<span size='x-large'><b>Deckrolla needs a repair</b></span>
 
 <span size='large'>$NOT_INSTALLED</span>" 2>/dev/null
         exit 1
@@ -134,8 +134,8 @@ fi
 if [ -e "$REQ" ]; then
     old_pid=$(head -n1 "$REQ" 2>/dev/null)
     if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
-        [ -n "$GUI" ] && { ui_info "DeckPad is already running."; exit 0; }
-        pause_and_exit "DeckPad is already running."
+        [ -n "$GUI" ] && { ui_info "Deckrolla is already running."; exit 0; }
+        pause_and_exit "Deckrolla is already running."
     fi
     rm -f "$REQ"
 fi
@@ -158,7 +158,7 @@ COPY_PID=$!
 
 if [ -n "$GUI" ]; then
     # Write the request first so the window shows "Starting…" right away.
-    printf '%s\n%s\n' "$$" "$(head -n1 "$HOME/.config/deckpad/options" 2>/dev/null) $LAUNCH_ARGS" \
+    printf '%s\n%s\n' "$$" "$(head -n1 "$HOME/.config/deckrolla/options" 2>/dev/null) $LAUNCH_ARGS" \
         >"$REQ.tmp" && mv -f "$REQ.tmp" "$REQ"
     app_main
     exit 0
@@ -166,10 +166,10 @@ fi
 
 # ---------------------------------------------------------------- terminal
 
-echo "Starting DeckPad..."
+echo "Starting Deckrolla..."
 if ! svc_start && [ -e "$REQ" ]; then
-    systemctl status deckpad.service deckpad.path --no-pager 2>&1 | tail -n 20
-    pause_and_exit "The DeckPad service did not start (see above)."
+    systemctl status deckrolla.service deckrolla.path --no-pager 2>&1 | tail -n 20
+    pause_and_exit "The Deckrolla service did not start (see above)."
 fi
 
 tail -n +1 -F "$SERVICE_LOG" 2>/dev/null &
@@ -180,7 +180,7 @@ TAIL_PID=$!
 misses=0
 while [ -e "$REQ" ] && [ "$misses" -lt 8 ]; do
     sleep 0.5
-    if systemctl is-active --quiet deckpad.service; then misses=0; else misses=$((misses + 1)); fi
+    if systemctl is-active --quiet deckrolla.service; then misses=0; else misses=$((misses + 1)); fi
 done
 sleep 0.5
-pause_and_exit "DeckPad stopped (see above)."
+pause_and_exit "Deckrolla stopped (see above)."

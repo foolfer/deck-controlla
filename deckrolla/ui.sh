@@ -1,7 +1,7 @@
-# DeckPad dialog helpers (sourced by setup.sh and install.sh).
+# Deckrolla dialog helpers (sourced by setup.sh and install.sh).
 # Uses zenity, else kdialog, else plain terminal prompts.
 
-UI_TITLE="DeckPad"
+UI_TITLE="Deckrolla"
 
 # Dialog texts use characters like ✓ and ·; zenity rejects them when the
 # locale isn't UTF-8, so make sure it is.
@@ -11,8 +11,8 @@ case "$(locale charmap 2>/dev/null)" in
 esac
 
 ui_backend() {
-    if [ -n "$DECKPAD_UI" ]; then
-        echo "$DECKPAD_UI"
+    if [ -n "$DECKROLLA_UI" ]; then
+        echo "$DECKROLLA_UI"
     elif [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && command -v zenity >/dev/null; then
         echo zenity
     elif [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && command -v kdialog >/dev/null; then

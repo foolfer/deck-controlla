@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Give DeckPad's Steam shortcut its library artwork.
+"""Give Deckrolla's Steam shortcut its library artwork.
 
     steam_art.py install LAUNCHER ASSETS_DIR   copy the art for the shortcut
     steam_art.py remove LAUNCHER               delete it again

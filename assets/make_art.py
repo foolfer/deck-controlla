@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render DeckPad's artwork from assets/logo.svg.
+"""Render Deckrolla's artwork from assets/logo.svg.
 
 Needs rsvg-convert (librsvg) and the "Inter Display" font. The PNGs it
 writes are committed, so this only has to run when the artwork changes:
@@ -92,15 +92,15 @@ def main():
     lw = 440
     render("steam-cover.png", svg(600, 900,
         glow(300, 360, 380) + logo((600 - lw) / 2, 250, lw)
-        + text(300, 640, 104, "DeckPad", spacing=-2)
+        + text(300, 640, 104, "Deckrolla", spacing=-2)
         + text(300, 700, 30, "Your Deck as a PC gamepad", fill="#8A8F98", weight=500)), 600)
 
     # Banner 920x430: logo left, name right
-    lw = 340
+    lw = 300
     render("steam-wide.png", svg(920, 430,
-        glow(250, 215, 330) + logo(70, (430 - lw * LOGO_RATIO) / 2, lw)
-        + text(455, 245, 112, "DeckPad", anchor="start", spacing=-2)
-        + text(460, 300, 28, "Your Deck as a PC gamepad", fill="#8A8F98", weight=500,
+        glow(210, 215, 300) + logo(60, (430 - lw * LOGO_RATIO) / 2, lw)
+        + text(395, 240, 96, "Deckrolla", anchor="start", spacing=-2)
+        + text(400, 292, 27, "Your Deck as a PC gamepad", fill="#8A8F98", weight=500,
                anchor="start")), 920)
 
     # Hero 1920x620: background only (Steam draws steam-logo.png on top)
@@ -111,7 +111,7 @@ def main():
     lw = 420
     render("steam-logo.png", svg(1280, 400,
         logo(20, (400 - lw * LOGO_RATIO) / 2, lw)
-        + text(500, 245, 150, "DeckPad", anchor="start", spacing=-3), background=False), 1280)
+        + text(500, 245, 150, "Deckrolla", anchor="start", spacing=-3), background=False), 1280)
 
 
 if __name__ == "__main__":
