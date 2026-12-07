@@ -104,7 +104,7 @@ A USB port on the back of the PC works best." ;;
 
 <span size='large'>$body</span>
 
-$(dim "Mode: $(mode_desc)")
+$(dim "Mode: $(mode_desc)")$(newer=$(update_available) && printf '\n%s' "$(dim "DeckPad $newer is available: run DeckPad Update in Desktop Mode.")")
 $(dim "$([ "$MAIN_KIND" = running ] && echo "Your buttons and sticks go to the PC while this screen is open. ")Tap the buttons below.")"
 }
 
@@ -190,18 +190,97 @@ check_line() {  # check_line ok|bad|warn|wait "title" "detail"
     printf '\n'
 }
 
+# ---------------------------------------------------------------- checks
+
+# Is a kernel module there? (cached: the checks redraw every second)
+declare -A KMOD_CACHE
+kmod_ok() {
+    local m=$1 rel
+    if [ -z "${KMOD_CACHE[$m]}" ]; then
+        rel=$(uname -r)
+        if [ -d "/sys/module/$m" ] || grep -q "/$m\.ko" "/lib/modules/$rel/modules.builtin" 2>/dev/null \
+                || [ -n "$(find "/lib/modules/$rel" -name "$m.ko*" -print -quit 2>/dev/null)" ]; then
+            KMOD_CACHE[$m]=yes
+        else
+            KMOD_CACHE[$m]=no
+        fi
+    fi
+    [ "${KMOD_CACHE[$m]}" = yes ]
+}
+
+# Gadgets other programs (DeckJoy) left on the USB port: "name name"
+other_gadgets_bound() {
+    local g out=
+    for g in /sys/kernel/config/usb_gadget/*; do
+        [ -d "$g" ] && [ "${g##*/}" != deckpad ] && [ -n "$(cat "$g/UDC" 2>/dev/null)" ] &&
+            out="$out ${g##*/}"
+    done
+    echo "${out# }"
+}
+
+# ---------------------------------------------------------------- updates
+
+UPDATE_FILE="$REQ_DIR/latest-version"
+DECKPAD_RAW="https://raw.githubusercontent.com/${DECKPAD_REPO:-foolfer/deck-controlla}/${DECKPAD_REF:-main}"
+
+local_version() {
+    sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DECKPAD_DIR/deckpad.py" 2>/dev/null | head -n1
+}
+
+# Looks up the newest version in the background, at most every 6 hours.
+update_check_start() {
+    [ -n "$DECKPAD_NO_UPDATE_CHECK" ] && return
+    if [ -f "$UPDATE_FILE" ] && [ -z "$(find "$UPDATE_FILE" -mmin +360 2>/dev/null)" ]; then
+        return
+    fi
+    (
+        v=$(curl -fsS --max-time 8 "$DECKPAD_RAW/deckpad/deckpad.py" 2>/dev/null |
+            sed -n 's/^VERSION = "\(.*\)"/\1/p' | head -n1)
+        printf '%s\n' "$v" >"$UPDATE_FILE.tmp" && mv -f "$UPDATE_FILE.tmp" "$UPDATE_FILE"
+    ) >/dev/null 2>&1 &
+}
+
+# Prints the newer version if there is one.
+update_available() {
+    local mine latest
+    mine=$(local_version)
+    latest=$(head -n1 "$UPDATE_FILE" 2>/dev/null)
+    [ -n "$mine" ] && [ -n "$latest" ] && [ "$mine" != "$latest" ] || return 1
+    [ "$(printf '%s\n%s\n' "$mine" "$latest" | sort -V | tail -n1)" = "$latest" ] || return 1
+    echo "$latest"
+}
+
 render_troubleshoot() {
-    local link udc input_seen no_input delivered running
+    local link udc input_seen no_input delivered running mode others released
     link=$(st link); input_seen=$(st input_seen); no_input=$(st no_input)
     delivered=$(st delivered)
     udc=$(ls /sys/class/udc 2>/dev/null | head -n1)
     svc_running && running=1
+    opt_load
+    mode=$OPT_MODE
+    [ -n "$running" ] && [ -n "$(st mode)" ] && [ "$(st mode)" != auto ] && mode=$(st mode)
 
     if [ -f /etc/deckpad/deckpad.py ] && systemctl is-active --quiet deckpad.path; then
         check_line ok "DeckPad is installed"
     else
         check_line bad "DeckPad's system part is missing" \
             "In Desktop Mode, open the application menu and run <b>DeckPad Repair</b>."
+    fi
+
+    local need=usb_f_hid label="Generic gamepad"
+    [ "$mode" = xinput ] && need=usb_f_fs label="Xbox 360 controller"
+    if [ -n "$running" ] && [ "$(st state)" = running ]; then
+        check_line ok "SteamOS supports this mode ($label)"
+    elif [ ! -d "/lib/modules/$(uname -r)" ]; then
+        :  # can't tell from here; DeckPad reports it when it starts
+    elif ! kmod_ok libcomposite; then
+        check_line bad "This SteamOS has no USB gadget support" \
+            "A SteamOS update removed it. Save a report and ask for help."
+    elif ! kmod_ok "$need"; then
+        check_line bad "This SteamOS can't connect as: $label" \
+            "Open <b>Settings</b> and switch <b>Connect as</b> to the other option."
+    else
+        check_line ok "SteamOS supports this mode ($label)"
     fi
 
     if [ -n "$udc" ]; then
@@ -213,11 +292,30 @@ render_troubleshoot() {
         check_line wait "USB device mode" "Checked when DeckPad starts."
     fi
 
+    released=$(st released)
+    if [ -n "$running" ] && [ -n "$released" ]; then
+        check_line ok "Freed the USB port from another program (${released//,/, })" \
+            "Probably left behind by DeckJoy. Nothing to do."
+    elif [ -z "$running" ] && others=$(other_gadgets_bound) && [ -n "$others" ]; then
+        check_line warn "Another program holds the USB port ($others)" \
+            "Probably DeckJoy. DeckPad frees it when it starts."
+    fi
+
     if [ -z "$running" ]; then
         check_line wait "Connection to the PC" "DeckPad isn't running. Tap Back, then Start."
     else
         case "$link" in
-            configured) check_line ok "Connected to the PC" ;;
+            configured)
+                local speed poll
+                speed=$(st speed); poll=$(st poll_ms)
+                if [ "$poll" = 1 ]; then
+                    check_line ok "Connected to the PC, which reads the controls every 1 ms"
+                elif [ -n "$poll" ]; then
+                    check_line warn "Connected, but slowly: the PC reads the controls every $poll ms" \
+                        "Use a USB port on the back of the PC (not a hub or the front panel) and a USB 2.0 or newer data cable."
+                else
+                    check_line ok "Connected to the PC${speed:+ ($speed)}"
+                fi ;;
             addressed) check_line warn "The PC found DeckPad but didn't accept it" \
                 "Open <b>Settings</b> and switch <b>Connect as</b> to the other option." ;;
             attached|powered|default) check_line wait "Connecting to the PC…" ;;
@@ -243,6 +341,36 @@ render_troubleshoot() {
                     "Open a game or controller test on the PC. If nothing reacts, switch <b>Connect as</b> in <b>Settings</b>."
             fi
         fi
+    fi
+
+    local stuck
+    stuck=$(st trig_stuck)
+    if [ -n "$running" ] && [ -n "$stuck" ]; then
+        check_line warn "${stuck//,/ and } read as pressed even when released" \
+            "Check DeckPad's controller layout in Steam (Steam button → Controller settings)."
+    elif [ "$mode" = hid ]; then
+        check_line ok "L2 / R2: $([ "$OPT_INVERT" = 1 ] && echo flipped || echo normal)" \
+            "If the PC sees them pressed when you let go (braking accelerates), tap <b>Flip L2 / R2</b>."
+    fi
+
+    if [ "$mode" = xinput ] && [ -n "$running" ]; then
+        if [ "$(st rumble_on)" = 0 ]; then
+            check_line wait "Vibration is off" "Turn it on in <b>Settings</b>."
+        elif [ "$(st pc_rumble)" = 1 ]; then
+            check_line ok "The PC sends vibration"
+        else
+            check_line wait "Vibration from the PC" \
+                "Arrives when a game rumbles. <b>Test vibration</b> checks the Deck's side."
+        fi
+    fi
+
+    local newer mine
+    mine=$(local_version)
+    if newer=$(update_available); then
+        check_line warn "DeckPad $newer is available (you have $mine)" \
+            "In Desktop Mode, open the application menu and run <b>DeckPad Update</b>."
+    elif [ -n "$(head -n1 "$UPDATE_FILE" 2>/dev/null)" ]; then
+        check_line ok "DeckPad $mine is up to date"
     fi
 }
 
@@ -273,15 +401,49 @@ troubleshoot_text() {
     printf '%s\n\n<span size="large">%s</span>' "$(big "Troubleshoot")" "$(render_troubleshoot)"
 }
 
+flip_triggers() {
+    opt_load
+    if [ "$OPT_INVERT" = 1 ]; then OPT_INVERT=0; else OPT_INVERT=1; fi
+    opt_save
+    busy_restart
+}
+
+test_vibration() {
+    local before result i
+    before=$(st rumble_test)
+    : >"$REQ_DIR/rumble-test"
+    for i in $(seq 1 20); do
+        result=$(st rumble_test)
+        [ "$result" != "$before" ] && break
+        sleep 0.2
+    done
+    rm -f "$REQ_DIR/rumble-test"
+    case "${result#*:}" in
+        ok) ui_info "The Deck should have vibrated just now.
+
+If it did, the Deck's side works: when a PC game rumbles, the Deck vibrates too. If it didn't, check that vibration is turned on for controllers in the Deck's settings." ;;
+        nopad) ui_info "DeckPad hasn't found the Deck's controls yet. Press a button, then try again." ;;
+        unsupported) ui_info "Steam's virtual controller doesn't accept vibration right now. Try restarting DeckPad." ;;
+        *) ui_info "The vibration test didn't run. Make sure DeckPad is running, then try again." ;;
+    esac
+}
+
 screen_troubleshoot() {
-    local out pid text choice
+    local out pid text choice buttons
+    update_check_start
     while true; do
         text=$(troubleshoot_text)
+        buttons=(--extra-button="Restart DeckPad")
+        opt_load
+        if svc_running && [ "$(st mode)" = xinput ]; then
+            buttons+=(--extra-button="Test vibration")
+        elif [ "$OPT_MODE" = hid ]; then
+            buttons+=(--extra-button="Flip L2 / R2")
+        fi
+        buttons+=(--extra-button="Save report" --extra-button="Back")
         out=$(mktemp)
         zenity --question --switch --icon="$APP_ICON" --title="DeckPad: Troubleshoot" \
-            --width=$APP_W --height=$APP_H --text="$text" \
-            --extra-button="Restart DeckPad" --extra-button="Save report" \
-            --extra-button="Back" >"$out" 2>/dev/null &
+            --width=$APP_W --height=$APP_H --text="$text" "${buttons[@]}" >"$out" 2>/dev/null &
         pid=$!
         # redraw when the checks change (e.g. the cable gets plugged in)
         while kill -0 "$pid" 2>/dev/null; do
@@ -295,6 +457,8 @@ screen_troubleshoot() {
         choice=$(head -n1 "$out"); rm -f "$out"
         case "$choice" in
             "Restart DeckPad") busy_restart ;;
+            "Flip L2 / R2") flip_triggers ;;
+            "Test vibration") test_vibration ;;
             "Save report") save_report ;;
             *) return ;;
         esac
@@ -318,6 +482,7 @@ screen_settings() {
 
 app_main() {
     local choice
+    update_check_start
     while true; do
         choice=$(show_main)
         case "$choice" in

@@ -42,7 +42,7 @@ going to the PC while it's open. Its buttons:
 | Button | What it does |
 |---|---|
 | **Test controls** | A picture of the Deck whose buttons light up as you press them, with the sticks and how far L2/R2 are pressed |
-| **Troubleshoot** | Checks the BIOS setting, the cable/PC connection and the controls, says how to fix what's wrong, and can save a report for support |
+| **Troubleshoot** | Checks the BIOS setting, SteamOS support, leftovers from DeckJoy, the cable/PC connection and its speed, the controls, L2/R2 and vibration, and whether an update is out. Says how to fix what's wrong; can flip L2/R2, test vibration and save a report for support |
 | **Settings** | Connection mode, swap X/Y, flip L2/R2, vibration; applied immediately |
 | **Stop DeckPad** | Stops the gamepad (then **Start** or **Quit**) |
 
@@ -75,7 +75,9 @@ In Desktop Mode, open the application menu and look under **DeckPad** (Games):
 - **The PC doesn't react:** check the cable carries data, try another USB port
   on the PC (rear ports are best), and check the BIOS setting from step 1.
 - **L2/R2 act backwards** (braking accelerates, triggers read as pressed at
-  rest): in **DeckPad Settings**, choose to flip them.
+  rest): tap **Troubleshoot → Flip L2 / R2** (or flip them in **DeckPad Settings**).
+- **Coming from DeckJoy:** DeckPad frees the USB port from DeckJoy's leftover
+  setup by itself when it starts.
 - **X and Y are swapped:** swap them in **DeckPad Settings**.
 - **No input reaches the PC:** in Game Mode, open DeckPad's controller settings
   and pick the **Gamepad** template.

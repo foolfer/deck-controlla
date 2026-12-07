@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -772,12 +772,20 @@ def setup_error_code(message):
     return "setup"
 
 
+def poll_ms(kind, speed):
+    """How often the PC reads the controls, in ms (see create_gadget)."""
+    if kind == "xinput" or speed in ("high-speed", "super-speed", "super-speed-plus"):
+        return 1
+    return 10 if speed == "full-speed" else ""
+
+
 class UdcMonitor(threading.Thread):
     """Prints the USB link state so problems on the PC side are visible."""
 
-    def __init__(self, udc):
+    def __init__(self, udc, kind=""):
         super().__init__(daemon=True)
         self.base = "/sys/class/udc/" + udc
+        self.kind = kind
 
     def run(self):
         last = None
@@ -790,7 +798,8 @@ class UdcMonitor(threading.Thread):
                 last = cur
                 print("USB link: %s (speed %s, port role %s) - %s" % (
                     state, speed, roles, UDC_STATE_HELP.get(state, "")), flush=True)
-                Status.update(link=state)
+                Status.update(link=state, speed=speed if state == "configured" else "",
+                              poll_ms=poll_ms(self.kind, speed) if state == "configured" else "")
             time.sleep(0.5)
 
 
@@ -831,6 +840,31 @@ def remove_gadget():
         pass
 
 
+def other_gadgets():
+    """[(name, udc)] of USB gadgets set up by other programs (e.g. DeckJoy)."""
+    out = []
+    for path in sorted(glob.glob(CONFIGFS + "/usb_gadget/*")):
+        if os.path.realpath(path) != os.path.realpath(GADGET) and os.path.isdir(path):
+            out.append((os.path.basename(path), _read(path + "/UDC")))
+    return out
+
+
+def release_other_gadgets():
+    """Unbinds other programs' gadgets from the USB port. Returns their names."""
+    released = []
+    for name, udc in other_gadgets():
+        if not udc:
+            continue
+        try:
+            _write("%s/usb_gadget/%s/UDC" % (CONFIGFS, name), "\n")
+            released.append(name)
+            print("Released the USB port from another program's gadget '%s' "
+                  "(DeckJoy leaves one behind)." % name, flush=True)
+        except OSError as e:
+            print("Could not release gadget '%s': %s" % (name, e), flush=True)
+    return released
+
+
 def create_gadget(mode):
     """Create the gadget skeleton and its function. Returns the function dir."""
     os.makedirs(GADGET)
@@ -846,10 +880,14 @@ def create_gadget(mode):
     ids["bcdUSB"] = "0x0200"
     for k, v in ids.items():
         _write("%s/%s" % (GADGET, k), v)
-    try:
-        _write(GADGET + "/max_speed", "full-speed")  # what a real pad is
-    except OSError:
-        pass
+    if mode == "xinput":
+        # What a real 360 pad is; our endpoints are polled every 1 ms anyway.
+        # The HID function is left at high speed: at full speed Linux has the
+        # PC poll it only every 10 ms, at high speed every 1 ms.
+        try:
+            _write(GADGET + "/max_speed", "full-speed")
+        except OSError:
+            pass
     os.makedirs(GADGET + "/strings/0x409")
     _write(GADGET + "/strings/0x409/manufacturer", "DeckPad")
     _write(GADGET + "/strings/0x409/product", product)
@@ -1028,6 +1066,8 @@ class XInputSink(Sink):
                 self.out_logged = True
                 print("PC sent its first command (%s)." % data[:8].hex(" "), flush=True)
             rumble = parse_xinput_out(data)
+            if rumble is not None and any(rumble):
+                Status.update(pc_rumble=1)
             if rumble is not None and self.on_rumble:
                 self.on_rumble(*rumble)
 
@@ -1086,6 +1126,9 @@ class HidSink(Sink):
 def start_usb(mode, udc_wanted, restore, invert_triggers=False):
     """Bring up the gadget. Returns a started Sink."""
     ensure_configfs()
+    released = release_other_gadgets()
+    if released:
+        Status.update(released=",".join(released))
     udc = find_udc(udc_wanted, restore)
     attempts = []
     if mode in ("auto", "xinput"):
@@ -1149,6 +1192,64 @@ def _on_signal(signum, frame):
     raise _Exit()
 
 
+class TriggerWatch:
+    """Notices L2/R2 that read as pressed even at rest on the Deck's side.
+
+    A trigger that is never released below 80% over hundreds of inputs is
+    stuck, or reversed by the controller layout.
+    """
+
+    def __init__(self):
+        self.changes = 0
+        self.lows = [255, 255]
+        self.started = time.monotonic()
+        self.reported = None
+
+    def feed(self, st):
+        self.changes += 1
+        self.lows = [min(self.lows[0], st[1]), min(self.lows[1], st[2])]
+        if self.changes < 300 or time.monotonic() - self.started < 20:
+            return
+        stuck = ",".join(n for n, low in zip(("L2", "R2"), self.lows) if low >= 200)
+        if stuck != self.reported:
+            self.reported = stuck
+            Status.update(trig_stuck=stuck)
+            if stuck:
+                print("%s read as pressed even at rest." % stuck, flush=True)
+
+
+def rumble_test_path():
+    """The file the DeckPad window creates to ask for a vibration test."""
+    req = os.environ.get("DECKPAD_REQUEST")
+    return os.path.join(os.path.dirname(req), "rumble-test") if req else None
+
+
+def run_rumble_test(reader, path):
+    try:
+        os.unlink(path)
+    except OSError:
+        return
+    pad = reader.active or next(iter(reader.pads.values()), None)
+    if pad is None or not pad.has_ff:
+        result = "nopad" if pad is None else "unsupported"
+        Status.update(rumble_test="%d:%s" % (time.time(), result))
+        print("Vibration test: %s." % result, flush=True)
+        return
+
+    def buzz():
+        try:
+            pad.rumble(200, 200)
+            time.sleep(0.6)
+            pad.rumble(0, 0)
+            result = "ok"
+        except OSError as e:
+            result = "failed"
+            print("Vibration test failed: %s" % e, flush=True)
+        Status.update(rumble_test="%d:%s" % (time.time(), result))
+
+    threading.Thread(target=buzz, daemon=True).start()
+
+
 def cmd_run(args):
     need_root()
     for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
@@ -1157,11 +1258,12 @@ def cmd_run(args):
     sink = None
     reader = PadReader(swap_xy=args.swap_xy)
     Status.reset(state="starting", link="", mode=args.mode, input_seen=0, no_input=0,
-                 delivered=0, input="", pad="")
+                 delivered=0, input="", pad="", rumble_on=0 if args.no_rumble else 1)
+    rumble_test = rumble_test_path()
     try:
         sink = start_usb(args.mode, args.udc, restore, args.invert_triggers)
         Status.update(state="running", mode=sink.kind)
-        UdcMonitor(sink.udc).start()
+        UdcMonitor(sink.udc, sink.kind).start()
         if not args.no_rumble:
             rumbler = Rumbler(reader)
             rumbler.start()
@@ -1175,15 +1277,19 @@ def cmd_run(args):
         started = time.monotonic()
         seen_input = warned = False
         pending = False
+        triggers = TriggerWatch()
         while True:
             st = reader.wait(0.02 if pending else 1.0)
             pending = Status.flush_live()
+            if rumble_test and os.path.lexists(rumble_test):
+                run_rumble_test(reader, rumble_test)
             if reader.active is not None:
                 Status.update(pad=reader.active.name)
             if st is not None:
                 sink.push(st)
                 Status.input(pretty_state(st))
                 pending = Status.live(st)
+                triggers.feed(st)
                 if args.verbose:
                     print(describe_state(st), flush=True)
                 if not seen_input and st != NEUTRAL:
@@ -1379,6 +1485,7 @@ def cmd_serve(args):
             os.kill(os.getpid(), signal.SIGTERM)
 
         threading.Thread(target=watchdog, daemon=True).start()
+        os.environ["DECKPAD_REQUEST"] = os.path.abspath(args.request)
         try:
             sub_args = build_parser().parse_args([cmd] + opts)
         except SystemExit:

@@ -99,6 +99,75 @@ class LiveFile(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.dir, "live")))
 
 
+class Checks(unittest.TestCase):
+    def test_poll_ms(self):
+        self.assertEqual(d.poll_ms("hid", "high-speed"), 1)
+        self.assertEqual(d.poll_ms("hid", "full-speed"), 10)
+        self.assertEqual(d.poll_ms("xinput", "full-speed"), 1)
+        self.assertEqual(d.poll_ms("hid", "UNKNOWN"), "")
+
+    def test_other_gadgets_released(self):
+        root = tempfile.mkdtemp()
+        for name, udc in (("deckpad", "x"), ("deckjoy", "fe800000.usb"), ("idle", "")):
+            os.makedirs(os.path.join(root, "usb_gadget", name))
+            with open(os.path.join(root, "usb_gadget", name, "UDC"), "w") as f:
+                f.write(udc + "\n")
+        old = d.CONFIGFS, d.GADGET
+        d.CONFIGFS, d.GADGET = root, root + "/usb_gadget/deckpad"
+        try:
+            self.assertEqual(d.other_gadgets(), [("deckjoy", "fe800000.usb"), ("idle", "")])
+            self.assertEqual(d.release_other_gadgets(), ["deckjoy"])
+            self.assertEqual(d.other_gadgets(), [("deckjoy", ""), ("idle", "")])
+        finally:
+            d.CONFIGFS, d.GADGET = old
+
+    def test_trigger_watch(self):
+        seen = []
+        old = d.Status.update
+        d.Status.update = classmethod(lambda cls, **kw: seen.append(kw))
+        try:
+            w = d.TriggerWatch()
+            w.started -= 30
+            for i in range(299):
+                w.feed((i % 2, 255, i % 200, 0, 0, 0, 0))
+            self.assertEqual(seen, [])
+            w.feed((0, 230, 0, 0, 0, 0, 0))
+            self.assertEqual(seen, [{"trig_stuck": "L2"}])
+            w.feed((0, 0, 0, 0, 0, 0, 0))  # released after all
+            self.assertEqual(seen[-1], {"trig_stuck": ""})
+        finally:
+            d.Status.update = old
+
+    def test_rumble_test(self):
+        class FakePad:
+            has_ff = True
+            calls = []
+
+            def rumble(self, strong, weak):
+                self.calls.append((strong, weak))
+
+        class FakeReader:
+            active = FakePad()
+            pads = {}
+
+        seen = []
+        old = d.Status.update
+        d.Status.update = classmethod(lambda cls, **kw: seen.append(kw))
+        path = os.path.join(tempfile.mkdtemp(), "rumble-test")
+        open(path, "w").close()
+        try:
+            d.run_rumble_test(FakeReader(), path)
+            for _ in range(50):
+                if seen:
+                    break
+                time.sleep(0.05)
+            self.assertFalse(os.path.exists(path))
+            self.assertEqual(FakePad.calls, [(200, 200), (0, 0)])
+            self.assertTrue(seen[0]["rumble_test"].endswith(":ok"))
+        finally:
+            d.Status.update = old
+
+
 class Tester(unittest.TestCase):
     def test_read_live_rejects_garbage(self):
         path = os.path.join(tempfile.mkdtemp(), "live")
