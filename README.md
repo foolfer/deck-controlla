@@ -28,11 +28,23 @@ DeckPad is now in your Steam library, under *Non-Steam*.
 
 1. In **Game Mode**, connect the Deck to the PC with a USB-C cable that
    carries data (not a charge-only cable).
-2. Start **DeckPad** from your library.
+2. Start **DeckPad** from your library. The gamepad starts right away and the
+   DeckPad screen shows what's happening: *Plug the Deck into your PC* →
+   *Connected ✓*.
 3. On the PC, the Deck shows up as a gamepad. Steam on the PC can translate it
    for any game, the same way it handles other controllers.
-4. When you're done, quit DeckPad like any game. The USB port goes back to
-   normal.
+4. When you're done, quit DeckPad like any game (or tap **Stop DeckPad**). The
+   USB port goes back to normal.
+
+The DeckPad screen is operated by **touch**, so every button and stick keeps
+going to the PC while it's open. Its buttons:
+
+| Button | What it does |
+|---|---|
+| **Test controls** | Shows live what you press, including how far L2/R2 are pressed |
+| **Troubleshoot** | Checks the BIOS setting, the cable/PC connection and the controls, says how to fix what's wrong, and can save a report for support |
+| **Settings** | Connection mode, swap X/Y, flip L2/R2, vibration; applied immediately |
+| **Stop DeckPad** | Stops the gamepad (then **Start** or **Quit**) |
 
 While DeckPad runs, the Deck's USB-C port is the gamepad, so a dock or USB
 stick on that port won't work until you quit DeckPad.
@@ -68,9 +80,8 @@ In Desktop Mode, open the application menu and look under **DeckPad** (Games):
 - **No input reaches the PC:** in Game Mode, open DeckPad's controller settings
   and pick the **Gamepad** template.
 
-When asking for help, include the log: in Desktop Mode it's the file
-`.local/state/deckpad.log` in your home folder (show hidden files in Dolphin
-with Ctrl+H).
+When asking for help, tap **Troubleshoot → Save report** in DeckPad and
+attach `DeckPad-report.txt`, which appears on the desktop in Desktop Mode.
 
 ## How it works
 

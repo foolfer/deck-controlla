@@ -9,6 +9,8 @@
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=ui.sh
 . "$HERE/ui.sh"
+# shellcheck source=options.sh
+. "$HERE/options.sh"
 
 DEST="${DECKPAD_HOME:-$HOME/.local/share/deckpad}"
 CONFIG_DIR="$HOME/.config/deckpad"
@@ -209,38 +211,11 @@ To play: go to Game Mode, connect the Deck to the PC with a USB-C cable, and sta
 Settings, Repair, Update and Uninstall are in the Desktop Mode application menu under DeckPad."
 }
 
-MODE_GENERIC="Generic gamepad: works with Steam on the PC (recommended)"
-MODE_XBOX="Xbox 360 controller: no Steam needed on the PC (experimental)"
-
 cmd_settings() {
     ensure_default_options
-    local opts mode swap invert rumble
-    opts=" $(cat "$OPTIONS") "
-    case "$opts" in *" --mode xinput "*|*" --mode auto "*) mode=$MODE_XBOX ;; *) mode=$MODE_GENERIC ;; esac
-    case "$opts" in *" --swap-xy "*) swap=Yes ;; *) swap=No ;; esac
-    case "$opts" in *" --invert-triggers "*) invert=Yes ;; *) invert=No ;; esac
-    case "$opts" in *" --no-rumble "*) rumble=Off ;; *) rumble=On ;; esac
-
-    mode=$(ui_choose "How should the Deck show up on the PC?" "$mode" "$MODE_GENERIC" "$MODE_XBOX") || exit 0
-    if [ "$mode" = "$MODE_GENERIC" ]; then
-        invert=$(ui_choose "L2/R2 work backwards on the PC (braking accelerates, triggers read as pressed when released)?" \
-            "$([ "$invert" = Yes ] && echo "Yes, flip them" || echo "No, they're fine")" \
-            "No, they're fine" "Yes, flip them") || exit 0
-        case "$invert" in Yes*) invert=Yes ;; *) invert=No ;; esac
-    else
-        rumble=$(ui_choose "Vibration from games:" "$rumble" On Off) || exit 0
+    if settings_dialog; then
+        ui_info "Saved. If DeckPad is running, restart it to use the new settings."
     fi
-    swap=$(ui_choose "Swap the X and Y buttons?" \
-        "$([ "$swap" = Yes ] && echo "Yes, swap them" || echo "No")" "No" "Yes, swap them") || exit 0
-    case "$swap" in Yes*) swap=Yes ;; *) swap=No ;; esac
-
-    local new
-    if [ "$mode" = "$MODE_XBOX" ]; then new="--mode xinput"; else new="--mode hid"; fi
-    [ "$swap" = Yes ] && new="$new --swap-xy"
-    [ "$mode" = "$MODE_GENERIC" ] && [ "$invert" = Yes ] && new="$new --invert-triggers"
-    [ "$mode" = "$MODE_XBOX" ] && [ "$rumble" = Off ] && new="$new --no-rumble"
-    echo "$new" >"$OPTIONS"
-    ui_info "Saved. The new settings apply the next time you start DeckPad."
 }
 
 cmd_uninstall() {

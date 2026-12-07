@@ -3,6 +3,13 @@
 
 UI_TITLE="DeckPad"
 
+# Dialog texts use characters like ✓ and ·; zenity rejects them when the
+# locale isn't UTF-8, so make sure it is.
+case "$(locale charmap 2>/dev/null)" in
+    UTF-8) ;;
+    *) export LC_ALL=C.UTF-8 ;;
+esac
+
 ui_backend() {
     if [ -n "$DECKPAD_UI" ]; then
         echo "$DECKPAD_UI"

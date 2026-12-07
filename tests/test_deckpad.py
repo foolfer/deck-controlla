@@ -73,6 +73,16 @@ class Mapping(unittest.TestCase):
                            d.pad_score("Steam Deck", 0x28DE, 0x1205))
 
 
+class Pretty(unittest.TestCase):
+    def test_pretty_state(self):
+        text = d.pretty_state((d.XB_A | d.XB_LB, 128, 255, 32767, -32768, 0, 0))
+        self.assertEqual(text.split(" | ")[0], "Buttons: A  LB")
+        self.assertIn("L2:  50%", text)
+        self.assertIn("R2: 100%", text)
+        self.assertIn("+100% right", text)
+        self.assertIn("-100% up", text)
+
+
 class Reports(unittest.TestCase):
     def test_xinput_report(self):
         r = d.pack_xinput((d.XB_A | d.XB_UP, 10, 255, -1, 2, -32768, 32767))

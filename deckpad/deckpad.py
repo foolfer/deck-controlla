@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -187,6 +187,22 @@ def describe_state(st):
     names = [n for bit, n in BUTTON_NAMES if b & bit] or ["-"]
     return "buttons: %-28s LT %3d RT %3d  L(%6d,%6d) R(%6d,%6d)" % (
         " ".join(names), lt, rt, lx, ly, rx, ry)
+
+
+def pretty_state(st):
+    """Human-readable state for the 'Test controls' screen; ' | ' = new line."""
+    b, lt, rt, lx, ly, rx, ry = st
+    names = [n for bit, n in BUTTON_NAMES if b & bit]
+
+    def pct(v, full):
+        return int(round(v * 100.0 / full))
+
+    return " | ".join([
+        "Buttons: %s" % ("  ".join(names) if names else "none"),
+        "L2: %3d%%     R2: %3d%%" % (pct(lt, 255), pct(rt, 255)),
+        "Left stick:  %+4d%% right  %+4d%% up" % (pct(lx, 32767), pct(ly, 32767)),
+        "Right stick: %+4d%% right  %+4d%% up" % (pct(rx, 32767), pct(ry, 32767)),
+    ])
 
 
 # --------------------------------------------------------------------------
@@ -652,6 +668,67 @@ UDC_STATE_HELP = {
 }
 
 
+class Status:
+    """Machine-readable state for the DeckPad window (key=value lines).
+
+    Written to /run/deckpad/status by the root service; the window in Game
+    Mode polls it. Writes are atomic and skipped when nothing changed.
+    """
+
+    path = os.environ.get("DECKPAD_STATUS", "/run/deckpad/status")
+    lock = threading.Lock()
+    fields = {}
+    last_input_write = 0.0
+
+    @classmethod
+    def update(cls, **kw):
+        with cls.lock:
+            new = dict(cls.fields)
+            for k, v in kw.items():
+                new[k] = str(v).replace("\n", " ")
+            if new == cls.fields:
+                return
+            cls.fields = new
+            cls._write()
+
+    @classmethod
+    def input(cls, text):
+        """Live input for the 'Test controls' view, at most 10 times a second."""
+        now = time.monotonic()
+        if now - cls.last_input_write >= 0.1:
+            cls.last_input_write = now
+            cls.update(input=text)
+
+    @classmethod
+    def reset(cls, **kw):
+        with cls.lock:
+            cls.fields = {}
+        cls.update(**kw)
+
+    @classmethod
+    def _write(cls):
+        directory = os.path.dirname(cls.path)
+        if not os.path.isdir(directory) or not os.access(directory, os.W_OK):
+            return
+        tmp = cls.path + ".tmp"
+        try:
+            with open(tmp, "w") as f:
+                for k in sorted(cls.fields):
+                    f.write("%s=%s\n" % (k, cls.fields[k]))
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, cls.path)
+        except OSError:
+            pass
+
+
+def setup_error_code(message):
+    if BIOS_HINT in message:
+        return "bios"
+    if "lacks" in message or "no USB gadget support" in message:
+        return "kernel"
+    return "setup"
+
+
 class UdcMonitor(threading.Thread):
     """Prints the USB link state so problems on the PC side are visible."""
 
@@ -670,6 +747,7 @@ class UdcMonitor(threading.Thread):
                 last = cur
                 print("USB link: %s (speed %s, port role %s) - %s" % (
                     state, speed, roles, UDC_STATE_HELP.get(state, "")), flush=True)
+                Status.update(link=state)
             time.sleep(0.5)
 
 
@@ -804,6 +882,7 @@ class Sink:
                 self.reports += 1
                 if st != NEUTRAL and not self.delivered:
                     self.delivered = True
+                    Status.update(delivered=1)
                     print("The PC is reading the controller: first button press "
                           "delivered.", flush=True)
             except OSError as e:
@@ -827,6 +906,7 @@ class Sink:
 
 class XInputSink(Sink):
     name = "Xbox 360 controller"
+    kind = "xinput"
 
     def __init__(self, with_extra):
         super().__init__()
@@ -920,6 +1000,7 @@ class XInputSink(Sink):
 
 class HidSink(Sink):
     name = "generic HID gamepad"
+    kind = "hid"
 
     def __init__(self, func, invert_triggers=False):
         super().__init__()
@@ -1032,8 +1113,11 @@ def cmd_run(args):
     restore = []
     sink = None
     reader = PadReader(swap_xy=args.swap_xy)
+    Status.reset(state="starting", link="", mode=args.mode, input_seen=0, no_input=0,
+                 delivered=0, input="", pad="")
     try:
         sink = start_usb(args.mode, args.udc, restore, args.invert_triggers)
+        Status.update(state="running", mode=sink.kind)
         UdcMonitor(sink.udc).start()
         if not args.no_rumble:
             rumbler = Rumbler(reader)
@@ -1049,17 +1133,22 @@ def cmd_run(args):
         seen_input = warned = False
         while True:
             st = reader.wait(1.0)
+            if reader.active is not None:
+                Status.update(pad=reader.active.name)
             if st is not None:
                 sink.push(st)
+                Status.input(pretty_state(st))
                 if args.verbose:
                     print(describe_state(st), flush=True)
                 if not seen_input and st != NEUTRAL:
                     seen_input = True
+                    Status.update(input_seen=1, no_input=0)
                     print("Receiving the Deck's controls from '%s' and sending them to "
                           "the PC (%s)." % (reader.active.name if reader.active else "?",
                                             describe_state(st)), flush=True)
             if not seen_input and not warned and time.monotonic() - started > 15:
                 warned = True
+                Status.update(no_input=1)
                 print("No button presses seen from the Deck yet. If you pressed buttons, "
                       "Steam Input isn't sending them to DeckPad: set the DeckPad "
                       "shortcut's controller layout to the 'Gamepad' template. "
@@ -1068,9 +1157,10 @@ def cmd_run(args):
                           for p in reader.pads.values()) or "none"), flush=True)
     except SetupError as e:
         print("ERROR: %s" % e, file=sys.stderr, flush=True)
+        Status.update(state="error", error=setup_error_code(str(e)), message=str(e))
         return 1
     except _Exit:
-        pass
+        Status.update(state="stopped")
     finally:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
