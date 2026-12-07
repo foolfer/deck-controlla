@@ -15,6 +15,7 @@ falls back to its text view).
 
 import argparse
 import ctypes
+import urllib.parse
 import ctypes.util
 import math
 import os
@@ -225,6 +226,35 @@ LSTICK, RSTICK = (330, 338), (950, 338)
 DPAD, ABXY = (192, 336), (1088, 336)
 LPAD, RPAD = (300, 478), (980, 478)
 DONE = (540, 692, 200, 72)
+REPORT_DONE = (960, 660, 200, 72)
+REPORT_URL_LIMIT = 1500  # bytes: keeps the QR code easy to scan off the screen
+LOG_HEADER = "== Log"
+
+
+def issue_url(report, repo, limit=REPORT_URL_LIMIT):
+    """GitHub "new issue" link with the report filled in. Drops the oldest
+    log lines (then anything past the limit) until it fits in a QR code."""
+    lines = report.rstrip("\n").splitlines()
+    title = "Problem report"
+    for line in lines:
+        if line.startswith(("✗", "!")):
+            title = "Problem: " + line.lstrip("✗! ").strip()
+            break
+    base = "https://github.com/%s/issues/new?template=bug_report.yml&title=%s&report=" % (
+        repo, urllib.parse.quote_plus(title[:80]))
+
+    def url(ls):
+        return base + urllib.parse.quote_plus("\n".join(ls))
+
+    try:
+        first_log = lines.index(LOG_HEADER) + 1
+    except ValueError:
+        first_log = len(lines)
+    while len(url(lines)) > limit and first_log < len(lines):
+        del lines[first_log]
+    while len(url(lines)) > limit and lines:
+        lines.pop()
+    return url(lines)
 
 
 class Tester:
@@ -446,15 +476,85 @@ class Tester:
                    20, hexrgb("#3A4049"), False, "center")
             p.restore()
 
-    def hit_done(self, x, y, width, height):
+    def draw_report(self, cr, width, height, matrix, done_down=False):
+        """Report a problem: a QR code that opens the filled-in GitHub issue."""
+        p = Painter(self.c, cr)
+        p.rgba(BG)
+        p.paint()
+        scale = min(width / float(W), height / float(H))
+        p.save()
+        p.translate((width - W * scale) / 2.0, (height - H * scale) / 2.0)
+        p.scale(scale, scale)
+        # the code, white with a quiet zone, as big as the screen allows
+        box = 680
+        bx, by = 50, (H - box) / 2.0
+        p.rrect(bx, by, box, box, 18)
+        p.set_source_rgba(1, 1, 1, 1)
+        p.fill()
+        n = len(matrix)
+        cell = (box - 40) / float(n + 0)
+        ox, oy = bx + 20, by + 20
+        p.set_source_rgba(0, 0, 0, 1)
+        for y, row in enumerate(matrix):
+            x = 0
+            while x < n:  # one rectangle per run of dark modules
+                if row[x]:
+                    start = x
+                    while x < n and row[x]:
+                        x += 1
+                    p.rectangle(ox + start * cell, oy + y * cell, (x - start) * cell + 0.3, cell + 0.3)
+                else:
+                    x += 1
+        p.fill()
+
+        tx = 790
+        p.text(tx, 150, "Report a problem", 34, TEXT, True)
+        steps = ("Scan the code with your phone's camera.",
+                 "GitHub opens a new issue with Deckrolla's",
+                 "report already filled in.",
+                 "Add what went wrong if you like,",
+                 "then tap Submit.")
+        y = 215
+        for i, line in enumerate(steps):
+            if i in (0, 1, 3):
+                num = {0: "1", 1: "2", 3: "3"}[i]
+                p.circle(tx + 14, y - 8, 15)
+                p.blue(y - 23, y + 7)
+                p.fill()
+                p.text(tx + 14, y - 1, num, 17, ON_BLUE, True, "center")
+                if i:
+                    y += 12
+            p.text(tx + 42, y, line, 21, TEXT)
+            y += 34
+        p.text(tx, 470, "Nothing is sent until you tap Submit.", 18, DIM)
+        p.text(tx, 500, "A full report was also saved as", 18, DIM)
+        p.text(tx, 528, "Deckrolla-report.txt (on the desktop", 18, DIM)
+        p.text(tx, 556, "in Desktop Mode).", 18, DIM)
+        dx, dy, dw, dh = REPORT_DONE
+        p.rrect(dx, dy, dw, dh, dh / 2.0)
+        if done_down:
+            p.rgba(BLUE2)
+        else:
+            p.blue(dy, dy + dh)
+        p.fill()
+        p.text(dx + dw / 2.0, dy + dh / 2.0 + 11, "Done", 30, TEXT, True, "center")
+        p.restore()
+
+    def hit_done(self, x, y, width, height, rect=DONE):
         scale = min(width / float(W), height / float(H))
         lx = (x - (width - W * scale) / 2.0) / scale
         ly = (y - (height - H * scale) / 2.0) / scale
-        dx, dy, dw, dh = DONE
+        dx, dy, dw, dh = rect
         return dx - 20 <= lx <= dx + dw + 20 and dy - 20 <= ly <= dy + dh + 20
 
 
 # ---------------------------------------------------------------- input
+
+def report_matrix(path, repo):
+    import qr
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return qr.qr_matrix(issue_url(f.read(), repo), "L")
+
 
 def read_live(path):
     try:
@@ -493,6 +593,9 @@ def main(argv=None):
     ap.add_argument("--demo", action="store_true", help="animate fake input")
     ap.add_argument("--blank", action="store_true",
                     help="screen off: a black window that closes when tapped")
+    ap.add_argument("--report", metavar="FILE",
+                    help="show a QR code that opens a GitHub issue with this report")
+    ap.add_argument("--repo", default="foolfer/deck-controlla", help="GitHub repo for --report")
     ap.add_argument("--snapshot", metavar="PNG",
                     help="draw one frame to a PNG file (no window) and exit")
     ap.add_argument("--state", help="with --snapshot: 'b lt rt lx ly rx ry'")
@@ -517,7 +620,10 @@ def main(argv=None):
             tester.state = tuple(int(v) for v in args.state.split())
         surf = cairo.cairo_image_surface_create(0, W, H)
         cr = cairo.cairo_create(surf)
-        tester.draw(cr, W, H)
+        if args.report:
+            tester.draw_report(cr, W, H, report_matrix(args.report, args.repo))
+        else:
+            tester.draw(cr, W, H)
         cairo.cairo_destroy(cr)
         write_png = cairo.dll.cairo_surface_write_to_png
         write_png.argtypes = [P, S]
@@ -538,7 +644,9 @@ def main(argv=None):
     width, height = W, H
     win = x.XCreateSimpleWindow(dpy, root, 0, 0, width, height, 0, 0,
                                 0 if args.blank else 0x0A0C10)
-    x.XStoreName(dpy, win, b"Deckrolla: Screen off" if args.blank else b"Deckrolla: Test controls")
+    matrix = report_matrix(args.report, args.repo) if args.report else None
+    x.XStoreName(dpy, win, b"Deckrolla: Screen off" if args.blank else
+                 b"Deckrolla: Report a problem" if args.report else b"Deckrolla: Test controls")
     # Fullscreen (gamescope does that anyway; a desktop WM needs asking).
     net_state = x.XInternAtom(dpy, b"_NET_WM_STATE", 0)
     fullscreen = (UL * 1)(x.XInternAtom(dpy, b"_NET_WM_STATE_FULLSCREEN", 0))
@@ -560,7 +668,9 @@ def main(argv=None):
         # Draw off screen, then copy in one go: no flicker.
         buf = cairo.cairo_image_surface_create(1, width, height)  # RGB24
         cr = cairo.cairo_create(buf)
-        if args.blank:
+        if args.report:
+            tester.draw_report(cr, width, height, matrix, done_down)
+        elif args.blank:
             tester.draw_blank(cr, width, height, time.monotonic() - started < HINT_SECONDS)
         else:
             tester.draw(cr, width, height, done_down)
@@ -592,6 +702,11 @@ def main(argv=None):
                     dirty = True
             elif t == ButtonPress and args.blank:
                 running = False
+            elif t == ButtonPress and args.report:
+                if tester.hit_done(i32(64), i32(68), width, height, REPORT_DONE):
+                    present(done_down=True)
+                    time.sleep(0.12)
+                    running = False
             elif t == ButtonPress:
                 if tester.hit_done(i32(64), i32(68), width, height):
                     present(done_down=True)
@@ -605,7 +720,9 @@ def main(argv=None):
         if not running:
             break
 
-        if args.blank:
+        if args.report:
+            pass
+        elif args.blank:
             hint_shown = time.monotonic() - started < HINT_SECONDS
             if hint_shown != getattr(tester, "hint_shown", None):
                 tester.hint_shown = hint_shown

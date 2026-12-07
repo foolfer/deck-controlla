@@ -1,0 +1,28 @@
+name: Problem report
+description: Something doesn't work. Easiest from the Deck itself (Troubleshoot → Report a problem).
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The quickest way to report a problem: on the Steam Deck, open Deckrolla, tap **Troubleshoot → Report a problem** and scan the QR code with your phone. It fills in this form for you.
+  - type: textarea
+    id: what
+    attributes:
+      label: What went wrong?
+      description: What did you do, and what happened instead? (Optional when the report below says it all.)
+      placeholder: e.g. "The PC doesn't react to the triggers in Forza"
+  - type: textarea
+    id: report
+    attributes:
+      label: Deckrolla report
+      description: Filled in by "Report a problem" on the Deck. Otherwise paste Deckrolla-report.txt from the Deck's desktop.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: PC and game
+      description: Optional. Windows version, and the game or app you used.
+      placeholder: e.g. Windows 11, GTA through Xbox Cloud Gaming in Edge

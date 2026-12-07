@@ -205,6 +205,28 @@ class Legacy(unittest.TestCase):
         self.assertNotEqual(d.LEGACY_NAME, "deckrolla")
 
 
+class Report(unittest.TestCase):
+    def test_issue_url_fits_and_keeps_newest_log(self):
+        import urllib.parse
+        report = "Deckrolla 2.0.0\n\n✓ Installed\n! Connected, but slowly\n\n== Log\n" + \
+            "\n".join("log line %03d with some text in it" % i for i in range(200))
+        url = tester.issue_url(report, "foolfer/deck-controlla")
+        self.assertLessEqual(len(url), tester.REPORT_URL_LIMIT)
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        self.assertEqual(q["template"], ["bug_report.yml"])
+        self.assertEqual(q["title"], ["Problem: Connected, but slowly"])
+        body = q["report"][0]
+        self.assertIn("✓ Installed", body)
+        self.assertIn("log line 199", body)
+        self.assertNotIn("log line 000", body)
+
+    def test_qr_matrix_shape(self):
+        import qr
+        m = qr.qr_matrix("x" * 1500, "L")
+        self.assertEqual(len(m), len(m[0]))
+        self.assertEqual((len(m) - 17) % 4, 0)
+
+
 class Tester(unittest.TestCase):
     def test_read_live_rejects_garbage(self):
         path = os.path.join(tempfile.mkdtemp(), "live")

@@ -286,7 +286,7 @@ render_troubleshoot() {
         :  # can't tell from here; Deckrolla reports it when it starts
     elif ! kmod_ok libcomposite; then
         check_line bad "This SteamOS has no USB gadget support" \
-            "A SteamOS update removed it. Save a report and ask for help."
+            "A SteamOS update removed it. Tap <b>Report a problem</b>."
     elif ! kmod_ok "$need"; then
         check_line bad "This SteamOS can't connect as: $label" \
             "Open <b>Settings</b> and switch <b>Connect as</b> to the other option."
@@ -385,27 +385,61 @@ render_troubleshoot() {
     fi
 }
 
-save_report() {
-    local dir="$HOME/Desktop" f
-    [ -d "$dir" ] || dir=$HOME
-    f="$dir/Deckrolla-report.txt"
+# The full report, saved as Deckrolla-report.txt on the desktop.
+REPORT_FILE="$HOME/Desktop/Deckrolla-report.txt"
+[ -d "$HOME/Desktop" ] || REPORT_FILE="$HOME/Deckrolla-report.txt"
+
+report_header() {
+    echo "Deckrolla $(local_version)"
+    echo "SteamOS: $(sed -n 's/^VERSION_ID=//p' /etc/os-release 2>/dev/null | tr -d '"') $(sed -n 's/^BUILD_ID=//p' /etc/os-release 2>/dev/null | tr -d '"'), kernel $(uname -r)"
+    echo "Settings: $(head -n1 "$OPTIONS_FILE" 2>/dev/null)"
+}
+
+# Troubleshoot results without markup: one line per check.
+report_checks() {
+    render_troubleshoot | sed 's/<[^>]*>//g; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g' |
+        grep -v '^ *$' | grep -v '^     ' | sed 's/^\(.\)  /\1 /; s/^…/-/'
+}
+
+save_report() {  # writes the full report; quiet unless asked to tell
+    local f=$REPORT_FILE
     {
         echo "Deckrolla report, $(date)"
-        echo "Version: $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DECKROLLA_DIR/deckrolla.py" 2>/dev/null)"
-        echo "SteamOS: $(sed -n 's/^PRETTY_NAME=//p; s/^VERSION_ID=//p' /etc/os-release 2>/dev/null | tr '\n' ' ')"
-        echo "Kernel: $(uname -r)"
-        echo "Settings: $(head -n1 "$OPTIONS_FILE" 2>/dev/null)"
+        report_header
         echo "USB controllers: $(ls /sys/class/udc 2>/dev/null | tr '\n' ' ')"
         for r in /sys/class/usb_role/*/role; do [ -f "$r" ] && echo "USB role $r: $(cat "$r")"; done
         echo "Service: path=$(systemctl is-active deckrolla.path 2>&1) service=$(systemctl is-active deckrolla.service 2>&1)"
-        echo
-        echo "== status"; cat "$STATUS_FILE" 2>/dev/null
+        echo; echo "== Checks"; report_checks
+        echo; echo "== status"; cat "$STATUS_FILE" 2>/dev/null
         echo; echo "== Deckrolla log"; cat /run/deckrolla/deckrolla.log 2>/dev/null || cat "$LOG" 2>/dev/null
         echo; echo "== launcher log"; cat "$LAUNCH_LOG" 2>/dev/null
     } >"$f" 2>&1
+    [ "$1" = quiet ] && return
     ui_info "Saved a report to <b>$(esc "${f#"$HOME"/}")</b> in your home folder.
 
 Attach it when asking for help. You'll find it on the desktop in Desktop Mode."
+}
+
+# Report a problem: saves the full report, then shows a QR code that opens
+# a GitHub issue with a short version filled in (scanned with a phone).
+report_problem() {
+    save_report quiet
+    local short
+    short=$(mktemp)
+    {
+        report_header
+        echo "Mode: $(st mode), link: $(st link) $(st speed), state: $(st state) $(st error)"
+        echo
+        report_checks
+        echo
+        echo "== Log"
+        { cat /run/deckrolla/deckrolla.log 2>/dev/null || cat "$LOG" 2>/dev/null; } | tail -n 40
+    } >"$short" 2>/dev/null
+    if ! python3 "$DECKROLLA_DIR/tester.py" --report "$short" \
+            --repo "${DECKROLLA_REPO:-foolfer/deck-controlla}" --parent "$$" 2>>"$LAUNCH_LOG"; then
+        save_report
+    fi
+    rm -f "$short"
 }
 
 troubleshoot_text() {
@@ -451,7 +485,7 @@ screen_troubleshoot() {
         elif [ "$OPT_MODE" = hid ]; then
             buttons+=(--extra-button="Flip L2 / R2")
         fi
-        buttons+=(--extra-button="Save report" --extra-button="Back")
+        buttons+=(--extra-button="Report a problem" --extra-button="Back")
         out=$(mktemp)
         zenity --question --switch --icon="$APP_ICON" --title="Deckrolla: Troubleshoot" \
             --width=$APP_W --height=$APP_H --text="$text" "${buttons[@]}" >"$out" 2>/dev/null &
@@ -470,7 +504,7 @@ screen_troubleshoot() {
             "Restart Deckrolla") busy_restart ;;
             "Flip L2 / R2") flip_triggers ;;
             "Test vibration") test_vibration ;;
-            "Save report") save_report ;;
+            "Report a problem") report_problem ;;
             *) return ;;
         esac
     done

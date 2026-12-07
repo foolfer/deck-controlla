@@ -46,7 +46,7 @@ going to the PC while it's open. Its buttons:
 |---|---|
 | **Screen off** | Turns the Deck's screen off while you play on the PC; the controls keep working. Tap anywhere to turn it back on |
 | **Test controls** | A picture of the Deck whose buttons light up as you press them, with the sticks and how far L2/R2 are pressed |
-| **Troubleshoot** | Checks the BIOS setting, SteamOS support, leftovers from DeckJoy, the cable/PC connection and its speed, the controls, L2/R2 and vibration, and whether an update is out. Says how to fix what's wrong; can flip L2/R2, test vibration and save a report for support |
+| **Troubleshoot** | Checks the BIOS setting, SteamOS support, leftovers from DeckJoy, the cable/PC connection and its speed, the controls, L2/R2 and vibration, and whether an update is out. Says how to fix what's wrong; can flip L2/R2, test vibration, and **report a problem** with your phone |
 | **Settings** | Connection mode, swap X/Y, flip L2/R2, vibration; applied immediately |
 | **Stop Deckrolla** | Stops the gamepad (then **Start** or **Quit**) |
 
@@ -86,8 +86,12 @@ In Desktop Mode, open the application menu and look under **Deckrolla** (Games):
 - **No input reaches the PC:** in Game Mode, open Deckrolla's controller settings
   and pick the **Gamepad** template.
 
-When asking for help, tap **Troubleshoot → Save report** in Deckrolla and
-attach `Deckrolla-report.txt`, which appears on the desktop in Desktop Mode.
+**Reporting a problem:** in Deckrolla, tap **Troubleshoot → Report a
+problem** and scan the QR code with your phone. It opens a new GitHub issue
+with Deckrolla's report already filled in; check it and tap **Submit**. No
+typing on the Deck, and nothing is sent until you submit. The full report is
+also saved as `Deckrolla-report.txt` on the desktop. Ideas and requests:
+[open an issue](https://github.com/foolfer/deck-controlla/issues/new/choose).
 
 ## How it works
 
