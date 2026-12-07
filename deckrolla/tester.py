@@ -226,14 +226,17 @@ LSTICK, RSTICK = (330, 338), (950, 338)
 DPAD, ABXY = (192, 336), (1088, 336)
 LPAD, RPAD = (300, 478), (980, 478)
 DONE = (540, 692, 200, 72)
+SCREEN_OFF_BUTTON = (520, 610, 240, 72)
 REPORT_DONE = (960, 660, 200, 72)
-REPORT_URL_LIMIT = 1500  # bytes: keeps the QR code easy to scan off the screen
+REPORT_URL_LIMIT = 1900  # bytes: keeps the QR code easy to scan off the screen
 LOG_HEADER = "== Log"
+LAUNCHER_HEADER = "== Launcher"
 
 
 def issue_url(report, repo, limit=REPORT_URL_LIMIT):
     """GitHub "new issue" link with the report filled in. Drops the oldest
-    log lines (then anything past the limit) until it fits in a QR code."""
+    lines of the log sections, keeping a few of each, until it fits in a QR
+    code; then anything past the limit."""
     lines = report.rstrip("\n").splitlines()
     title = "Problem report"
     for line in lines:
@@ -246,14 +249,32 @@ def issue_url(report, repo, limit=REPORT_URL_LIMIT):
     def url(ls):
         return base + urllib.parse.quote_plus("\n".join(ls))
 
-    try:
-        first_log = lines.index(LOG_HEADER) + 1
-    except ValueError:
-        first_log = len(lines)
-    while len(url(lines)) > limit and first_log < len(lines):
-        del lines[first_log]
-    while len(url(lines)) > limit and lines:
-        lines.pop()
+    def section(header):
+        """(first, end) line indexes of a section's body, or None."""
+        if header not in lines:
+            return None
+        first = lines.index(header) + 1
+        end = first
+        while end < len(lines) and not lines[end].startswith("== "):
+            end += 1
+        return first, end
+
+    keep = 6  # lines each log section keeps while the other one is trimmed
+    while len(url(lines)) > limit:
+        trimmed = False
+        for header in (LOG_HEADER, LAUNCHER_HEADER):
+            sec = section(header)
+            if sec and sec[1] - sec[0] > keep:
+                del lines[sec[0]]
+                trimmed = True
+                break
+        if not trimmed:
+            if keep > 0:
+                keep -= 1
+            elif lines:
+                lines.pop()
+            else:
+                break
     return url(lines)
 
 
@@ -540,6 +561,40 @@ class Tester:
         p.text(dx + dw / 2.0, dy + dh / 2.0 + 11, "Done", 30, TEXT, True, "center")
         p.restore()
 
+    def draw_status(self, cr, width, height, fields):
+        """The simple Deckrolla screen, used when the full window can't open."""
+        p = Painter(self.c, cr)
+        p.rgba(BG)
+        p.paint()
+        scale = min(width / float(W), height / float(H))
+        p.save()
+        p.translate((width - W * scale) / 2.0, (height - H * scale) / 2.0)
+        p.scale(scale, scale)
+        if self.logo:
+            lw = self.c.cairo_image_surface_get_width(self.logo)
+            lh = self.c.cairo_image_surface_get_height(self.logo)
+            s = 150.0 / lh
+            p.save()
+            p.translate((W - lw * s) / 2.0, 130)
+            p.scale(s, s)
+            p.set_source_surface(self.logo, 0, 0)
+            p.paint()
+            p.restore()
+        title, body, good = status_text(fields)
+        p.text(W / 2.0, 375, title, 44, BLUE1 if good else TEXT, True, "center")
+        y = 425
+        for line in body:
+            p.text(W / 2.0, y, line, 22, DIM, False, "center")
+            y += 34
+        dx, dy, dw, dh = SCREEN_OFF_BUTTON
+        p.rrect(dx, dy, dw, dh, dh / 2.0)
+        p.blue(dy, dy + dh)
+        p.fill()
+        p.text(dx + dw / 2.0, dy + dh / 2.0 + 10, "Screen off", 28, TEXT, True, "center")
+        p.text(W / 2.0, 760, "To stop Deckrolla, quit it like a game (Steam button > Exit game).",
+               17, FAINT, False, "center")
+        p.restore()
+
     def hit_done(self, x, y, width, height, rect=DONE):
         scale = min(width / float(W), height / float(H))
         lx = (x - (width - W * scale) / 2.0) / scale
@@ -549,6 +604,46 @@ class Tester:
 
 
 # ---------------------------------------------------------------- input
+
+def read_status(path):
+    fields = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                k, _, v = line.rstrip("\n").partition("=")
+                fields[k] = v
+    except OSError:
+        pass
+    return fields
+
+
+def status_text(f):
+    """(title, [lines], good) for the simple status screen."""
+    state, link = f.get("state", ""), f.get("link", "")
+    if state == "error":
+        if f.get("error") == "bios":
+            return ("USB device mode is off", [
+                "Turn it on once in the BIOS: power off, hold Volume Up + Power,",
+                "Setup Utility > Advanced > USB Configuration > USB Dual Role Device > DRD."], False)
+        return ("Deckrolla couldn't start", [f.get("message", "")[:90],
+                "In Desktop Mode, run Deckrolla Report a problem."], False)
+    if state == "stopped":
+        return ("Deckrolla stopped", ["Quit it and start it again from your library."], False)
+    if state in ("", "starting"):
+        return ("Starting...", ["Setting up the USB connection."], False)
+    if link == "configured":
+        if f.get("no_input") == "1":
+            return ("Connected, but no controls arrive", [
+                "Steam button > Controller settings for Deckrolla > choose the Gamepad layout."], False)
+        return ("Connected", ["Your PC sees the Deck as a gamepad. Play away!"], True)
+    if link == "suspended":
+        return ("PC is asleep", ["Wake it up; Deckrolla reconnects by itself."], False)
+    if link in ("attached", "powered", "default", "addressed"):
+        return ("Connecting to your PC...", [], False)
+    return ("Plug the Deck into your PC", [
+        "Use a USB-C cable that carries data (not a charge-only cable).",
+        "A USB port on the back of the PC works best."], False)
+
 
 def report_matrix(path, repo):
     import qr
@@ -596,6 +691,10 @@ def main(argv=None):
     ap.add_argument("--report", metavar="FILE",
                     help="show a QR code that opens a GitHub issue with this report")
     ap.add_argument("--repo", default="foolfer/deck-controlla", help="GitHub repo for --report")
+    ap.add_argument("--status", metavar="FILE",
+                    help="simple Deckrolla screen showing this status file, with Screen off")
+    ap.add_argument("--dark-file", metavar="FILE",
+                    help="with --status: file that asks the service to turn the backlight off")
     ap.add_argument("--snapshot", metavar="PNG",
                     help="draw one frame to a PNG file (no window) and exit")
     ap.add_argument("--state", help="with --snapshot: 'b lt rt lx ly rx ry'")
@@ -622,6 +721,8 @@ def main(argv=None):
         cr = cairo.cairo_create(surf)
         if args.report:
             tester.draw_report(cr, W, H, report_matrix(args.report, args.repo))
+        elif args.status:
+            tester.draw_status(cr, W, H, read_status(args.status))
         else:
             tester.draw(cr, W, H)
         cairo.cairo_destroy(cr)
@@ -644,9 +745,15 @@ def main(argv=None):
     width, height = W, H
     win = x.XCreateSimpleWindow(dpy, root, 0, 0, width, height, 0, 0,
                                 0 if args.blank else 0x0A0C10)
+    # Game Mode finds out which game a window belongs to from its process
+    # (_NET_WM_PID); without it the window isn't shown as the game's.
+    pid = (L * 1)(os.getpid())
+    x.XChangeProperty(dpy, win, x.XInternAtom(dpy, b"_NET_WM_PID", 0), 6, 32, 0,
+                      ctypes.cast(pid, P), 1)  # XA_CARDINAL
     matrix = report_matrix(args.report, args.repo) if args.report else None
     x.XStoreName(dpy, win, b"Deckrolla: Screen off" if args.blank else
-                 b"Deckrolla: Report a problem" if args.report else b"Deckrolla: Test controls")
+                 b"Deckrolla: Report a problem" if args.report else
+                 b"Deckrolla" if args.status else b"Deckrolla: Test controls")
     # Fullscreen (gamescope does that anyway; a desktop WM needs asking).
     net_state = x.XInternAtom(dpy, b"_NET_WM_STATE", 0)
     fullscreen = (UL * 1)(x.XInternAtom(dpy, b"_NET_WM_STATE_FULLSCREEN", 0))
@@ -670,7 +777,9 @@ def main(argv=None):
         cr = cairo.cairo_create(buf)
         if args.report:
             tester.draw_report(cr, width, height, matrix, done_down)
-        elif args.blank:
+        elif args.status and not dark:
+            tester.draw_status(cr, width, height, status)
+        elif args.blank or dark:
             tester.draw_blank(cr, width, height, time.monotonic() - started < HINT_SECONDS)
         else:
             tester.draw(cr, width, height, done_down)
@@ -686,6 +795,22 @@ def main(argv=None):
     dirty = True
     last_mtime = None
     started = time.monotonic()
+    dark = False
+    status = read_status(args.status) if args.status else {}
+
+    def set_dark(on):
+        nonlocal dark, started
+        dark = on
+        started = time.monotonic()  # restarts the "Screen off" hint
+        if args.dark_file:
+            try:
+                if on:
+                    open(args.dark_file, "w").close()
+                else:
+                    os.unlink(args.dark_file)
+            except OSError:
+                pass
+
     last_parent_check = 0.0
     running = True
     while running:
@@ -700,6 +825,12 @@ def main(argv=None):
                     width, height = w, h
                     cairo.cairo_xlib_surface_set_size(target, width, height)
                     dirty = True
+            elif t == ButtonPress and args.status:
+                if dark:
+                    set_dark(False)
+                elif tester.hit_done(i32(64), i32(68), width, height, SCREEN_OFF_BUTTON):
+                    set_dark(True)
+                dirty = True
             elif t == ButtonPress and args.blank:
                 running = False
             elif t == ButtonPress and args.report:
@@ -722,6 +853,20 @@ def main(argv=None):
 
         if args.report:
             pass
+        elif args.status:
+            try:
+                mtime = os.stat(args.status).st_mtime_ns
+            except OSError:
+                mtime = None
+            if mtime != last_mtime:
+                last_mtime = mtime
+                status = read_status(args.status)
+                dirty = True
+            if dark:
+                hint_shown = time.monotonic() - started < HINT_SECONDS
+                if hint_shown != getattr(tester, "hint_shown", None):
+                    tester.hint_shown = hint_shown
+                    dirty = True
         elif args.blank:
             hint_shown = time.monotonic() - started < HINT_SECONDS
             if hint_shown != getattr(tester, "hint_shown", None):
@@ -753,6 +898,8 @@ def main(argv=None):
             dirty = False
         select.select([fd], [], [], 1 / 60.0)
 
+    if dark:
+        set_dark(False)
     cairo.cairo_surface_destroy(target)
     x.XCloseDisplay(dpy)
     return 0

@@ -220,6 +220,18 @@ class Report(unittest.TestCase):
         self.assertIn("log line 199", body)
         self.assertNotIn("log line 000", body)
 
+    def test_both_log_sections_survive(self):
+        import urllib.parse
+        report = "Deckrolla 2.1.2\n\n! Something\n\n== Launcher\n" + \
+            "\n".join("launcher line %02d with (noise) and ?=! chars" % i for i in range(40)) + \
+            "\n\n== Log\n" + "\n".join("log line %03d with some text in it" % i for i in range(200))
+        url = tester.issue_url(report, "foolfer/deck-controlla")
+        self.assertLessEqual(len(url), tester.REPORT_URL_LIMIT)
+        body = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["report"][0]
+        self.assertIn("launcher line 39", body)
+        self.assertIn("log line 199", body)
+        self.assertIn("== Log", body)
+
     def test_qr_matrix_shape(self):
         import qr
         m = qr.qr_matrix("x" * 1500, "L")

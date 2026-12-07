@@ -441,7 +441,8 @@ report_problem() {
         report_checks
         echo
         echo "== Launcher"
-        grep -v '^ *$' "$STATE/deckrolla-launch.log" 2>/dev/null | tail -n 12
+        grep -v '^ *$' "$STATE/deckrolla-launch.log" 2>/dev/null |
+            grep -v 'skipping destruction\|^=== \|wrong ELF class' | cut -c1-160 | tail -n 14
         echo
         echo "== Log"
         { cat /run/deckrolla/deckrolla.log 2>/dev/null || cat "$LOG" 2>/dev/null; } | tail -n 40
@@ -539,7 +540,12 @@ screen_settings() {
 # The window can't be shown: keep the gamepad running without it until the
 # game is closed in Steam (or the service stops by itself).
 run_without_window() {
-    echo "window: couldn't open the Deckrolla window; the gamepad keeps running without it" >>"$LAUNCH_LOG"
+    echo "window: couldn't open the Deckrolla window; showing the simple screen instead" >>"$LAUNCH_LOG"
+    # Steam only passes the controls to a game that shows a window, so show
+    # the simple screen (drawn without GTK) while the gamepad runs.
+    python3 "$DECKROLLA_DIR/tester.py" --status "$STATUS_FILE" --dark-file "$REQ_DIR/dark" \
+        --parent "$$" 2>>"$LAUNCH_LOG"
+    echo "window: simple screen exited with $?" >>"$LAUNCH_LOG"
     while [ -e "$REQ" ]; do sleep 1; done
 }
 

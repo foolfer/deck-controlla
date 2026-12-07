@@ -14,9 +14,15 @@
 # Logs: ~/.local/state/deckrolla.log         (Deckrolla output, last run)
 #       ~/.local/state/deckrolla-launch.log  (how the launcher started)
 
-# Steam injects its overlay into every game; useless here, and it only
-# prints "wrong ELF class" warnings.
-unset LD_PRELOAD
+# Steam starts games with its overlay preloaded and its own runtime
+# libraries first in the library path. Both can break desktop programs such
+# as the window (zenity), and the overlay fills the log with noise, so start
+# over without them.
+if [ -n "$LD_PRELOAD$LD_LIBRARY_PATH" ] && [ -z "$DECKROLLA_CLEAN_ENV" ]; then
+    export DECKROLLA_CLEAN_ENV=1 DECKROLLA_STEAM_LIBS="${LD_LIBRARY_PATH:0:150}"
+    exec env -u LD_PRELOAD -u LD_LIBRARY_PATH bash "$0" "$@"
+fi
+unset LD_PRELOAD LD_LIBRARY_PATH
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 if [ -f "$SELF_DIR/deckrolla/app.sh" ]; then DECKROLLA_DIR="$SELF_DIR/deckrolla"; else DECKROLLA_DIR="$SELF_DIR"; fi
@@ -84,8 +90,10 @@ if [ "$LAUNCH_ARGS" = report ]; then
     REPORT_MODE=1
     LAUNCH_LOG="$STATE/deckrolla-report.log"
 fi
-# Game Mode (gamescope) only shows X11 windows; GTK must not try Wayland.
+# Game Mode (gamescope) only shows X11 windows; GTK must not try Wayland,
+# and its simplest renderer is enough for a dialog.
 [ -n "$DISPLAY" ] && export GDK_BACKEND=x11
+export GSK_RENDERER=cairo
 if [ -z "$DECKROLLA_NO_GUI" ] && [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && command -v zenity >/dev/null \
         && [ -f "$DECKROLLA_DIR/app.sh" ]; then
     case "$LAUNCH_ARGS" in test*|check*) ;; *) GUI=1 ;; esac
@@ -95,6 +103,7 @@ if [ -z "$DECKROLLA_INNER" ]; then
     {
         echo "=== $(date) launch: $0 $*"
         echo "DISPLAY=$DISPLAY WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_SESSION_TYPE=$XDG_SESSION_TYPE GDK_BACKEND=$GDK_BACKEND GUI=${GUI:-no}"
+        echo "XDG_CURRENT_DESKTOP=$XDG_CURRENT_DESKTOP SteamAppId=$SteamAppId Steam libs: ${DECKROLLA_STEAM_LIBS:-none}"
         echo "zenity $(zenity --version 2>&1 | head -n1), bash $BASH_VERSION, Deckrolla $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DECKROLLA_DIR/deckrolla.py" 2>/dev/null)"
     } >"$LAUNCH_LOG"
     export DECKROLLA_INNER=1
