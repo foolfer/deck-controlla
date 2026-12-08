@@ -73,6 +73,68 @@ class Mapping(unittest.TestCase):
                            d.pad_score("Steam Deck", 0x28DE, 0x1205))
 
 
+class DeadZone(unittest.TestCase):
+    def sticks(self, deadzone, x, y):
+        m = steam_pad_mapper(deadzone=deadzone)
+        m.abs[d.ABS_X], m.abs[d.ABS_Y] = x, -y  # evdev: down is positive
+        return m.state()[3:5]
+
+    def test_off_passes_through(self):
+        self.assertEqual(self.sticks(0, 1000, 0), (1000, 0))
+
+    def test_inside_is_centred(self):
+        # 10% of 32767 is ~3277; a drifting stick at ~2000 reads as centred
+        self.assertEqual(self.sticks(10, 2000, -1500), (0, 0))
+
+    def test_outside_starts_from_zero_and_reaches_full(self):
+        x, y = self.sticks(10, 3600, 0)
+        self.assertTrue(0 < x < 600 and y == 0, x)
+        self.assertEqual(self.sticks(10, 32767, 0), (32767, 0))
+        self.assertEqual(self.sticks(10, -32768, 0), (-32767, 0))
+
+    def test_round_keeps_direction(self):
+        x, y = self.sticks(20, 20000, 20000)
+        self.assertEqual(x, y)
+        self.assertGreater(x, 0)
+
+    def test_right_stick_too(self):
+        m = steam_pad_mapper(deadzone=10)
+        m.abs[d.ABS_RX] = 2000
+        self.assertEqual(m.state()[5], 0)
+
+    def test_parser(self):
+        a = d.build_parser().parse_args(["run", "--deadzone", "15"])
+        self.assertEqual(a.deadzone, 15)
+        self.assertEqual(d.build_parser().parse_args(["run"]).deadzone, 0)
+        with self.assertRaises(SystemExit):
+            d.build_parser().parse_args(["run", "--deadzone", "80"])
+
+
+class OptionsFile(unittest.TestCase):
+    def sh(self, script, line=""):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "options")
+            if line:
+                with open(path, "w") as f:
+                    f.write(line + "\n")
+            here = os.path.join(os.path.dirname(__file__), "..", "deckrolla", "options.sh")
+            return subprocess.run(
+                ["bash", "-c", '. "$1"; ' + script, "sh", here],
+                env=dict(os.environ, OPTIONS_FILE=path),
+                capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_deadzone_round_trip(self):
+        self.assertEqual(self.sh("opt_load; opt_deadzone_label; opt_line",
+                                 "--mode hid --swap-xy --deadzone 15"),
+                         "15%\n--mode hid --swap-xy --deadzone 15")
+
+    def test_deadzone_default_off(self):
+        self.assertEqual(self.sh("opt_load; opt_deadzone_label; opt_line", "--mode hid"),
+                         "Off\n--mode hid")
+
+
 class Pretty(unittest.TestCase):
     def test_pretty_state(self):
         text = d.pretty_state((d.XB_A | d.XB_LB, 128, 255, 32767, -32768, 0, 0))

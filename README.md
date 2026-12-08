@@ -59,7 +59,7 @@ going to the PC while it's open. Its buttons:
 | **Screen off** | Turns the Deck's screen off while you play on the PC; the controls keep working. Tap anywhere to turn it back on |
 | **Test controls** | A picture of the Deck whose buttons light up as you press them, with the sticks and how far L2/R2 are pressed |
 | **Troubleshoot** | Checks the BIOS setting, SteamOS support, leftovers from DeckJoy, the cable/PC connection and its speed, the controls, L2/R2 and vibration, and whether an update is out. Says how to fix what's wrong; can flip L2/R2, test vibration, and **report a problem** with your phone |
-| **Settings** | Connection mode, swap X/Y, flip L2/R2, vibration; applied immediately |
+| **Settings** | Connection mode, swap X/Y, flip L2/R2, vibration, stick dead zone; applied immediately |
 | **Stop Deckrolla** | Stops the gamepad (then **Start** or **Quit**) |
 
 While Deckrolla runs, the Deck's USB-C port is the gamepad, so a dock or USB
@@ -95,7 +95,7 @@ In Desktop Mode, open the application menu and look under **Deckrolla** (Games):
 
 | Entry | What it does |
 |---|---|
-| **Deckrolla Settings** | How the Deck connects, swap X/Y, flip L2/R2, vibration |
+| **Deckrolla Settings** | How the Deck connects, swap X/Y, flip L2/R2, vibration, stick dead zone |
 | **Deckrolla Repair** | Sets Deckrolla up again, e.g. after a SteamOS update |
 | **Deckrolla Report a problem** | Shows a QR code that opens a filled-in problem report on your phone, even if Deckrolla won't start in Game Mode |
 | **Deckrolla Update** | Downloads and installs the newest Deckrolla |
@@ -120,6 +120,9 @@ In Desktop Mode, open the application menu and look under **Deckrolla** (Games):
 - **Coming from DeckJoy:** Deckrolla frees the USB port from DeckJoy's leftover
   setup by itself when it starts.
 - **X and Y are swapped:** swap them in **Deckrolla Settings**.
+- **A stick drifts** (the game moves when you let go of it): raise **Stick
+  dead zone** in Settings, e.g. to 10%. Small movements inside the dead zone
+  count as centred; past it the stick still goes smoothly to full.
 - **No input reaches the PC:** in Game Mode, open Deckrolla's controller settings
   and pick the **Gamepad** template.
 - **Deckrolla won't start in Game Mode,** or anything else: use **Report a
@@ -184,7 +187,7 @@ Deck controls -> Steam Input -> virtual gamepad (evdev) -> deckrolla.py (root se
 |---|---|
 | `check` | Diagnoses BIOS/USB mode, kernel support, gamepads found, install state |
 | `test` | Shows the buttons/sticks Deckrolla reads, without USB |
-| `run` | Starts the gamepad (`--mode hid\|xinput\|auto`, `--swap-xy`, `--invert-triggers`, `--no-rumble`, `-v`) |
+| `run` | Starts the gamepad (`--mode hid\|xinput\|auto`, `--swap-xy`, `--invert-triggers`, `--no-rumble`, `--deadzone PERCENT`, `-v`) |
 | `install` / `uninstall` | Sets up / removes the system service |
 
 Steam launch options on the Deckrolla shortcut are added after the saved

@@ -25,6 +25,7 @@ import argparse
 import errno
 import fcntl
 import glob
+import math
 import os
 import select
 import shutil
@@ -35,7 +36,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 # --------------------------------------------------------------------------
 # Linux evdev
@@ -130,8 +131,9 @@ def _clamp(v, lo, hi):
 class Mapper:
     """Turns evdev key/axis values into an XInput state tuple."""
 
-    def __init__(self, absinfo, swap_xy=False):
+    def __init__(self, absinfo, swap_xy=False, deadzone=0):
         self.absinfo = absinfo  # code -> (min, max)
+        self.deadzone = deadzone  # percent of the stick's reach, 0 = off
         self.keys = {}
         self.abs = {}
         self.key_map = dict(KEY_MAP)
@@ -147,6 +149,19 @@ class Mapper:
         if invert:
             n = -n
         return _clamp(n, -32768, 32767)
+
+    def _deadzone(self, x, y):
+        """Round dead zone: inside it the stick is centred; outside it the
+        rest of the travel is stretched to the full range, so there's no jump."""
+        if self.deadzone <= 0:
+            return x, y
+        mag = math.hypot(x, y)
+        dz = 32767 * self.deadzone / 100.0
+        if mag <= dz:
+            return 0, 0
+        scale = (min(mag, 32767) - dz) / (32767 - dz) * 32767 / mag
+        return (_clamp(int(round(x * scale)), -32768, 32767),
+                _clamp(int(round(y * scale)), -32768, 32767))
 
     def _trigger(self, axes, button):
         for code in axes:
@@ -171,14 +186,14 @@ class Mapper:
             b |= XB_UP
         elif hy > 0:
             b |= XB_DOWN
+        lx, ly = self._deadzone(self._stick(ABS_X),
+                                self._stick(ABS_Y, invert=True))  # XInput: up is positive
+        rx, ry = self._deadzone(self._stick(ABS_RX), self._stick(ABS_RY, invert=True))
         return (
             b,
             self._trigger(LT_AXES, BTN_TL2),
             self._trigger(RT_AXES, BTN_TR2),
-            self._stick(ABS_X),
-            self._stick(ABS_Y, invert=True),   # XInput: up is positive
-            self._stick(ABS_RX),
-            self._stick(ABS_RY, invert=True),
+            lx, ly, rx, ry,
         )
 
 
@@ -227,7 +242,7 @@ def pad_score(name, vendor, product):
 
 
 class Pad:
-    def __init__(self, path, swap_xy=False):
+    def __init__(self, path, swap_xy=False, deadzone=0):
         self.path = path
         try:
             self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
@@ -256,7 +271,7 @@ class Pad:
         for code in self.abs_codes:
             info = self._absinfo(code)
             absinfo[code] = (info[1], info[2])
-        self.mapper = Mapper(absinfo, swap_xy)
+        self.mapper = Mapper(absinfo, swap_xy, deadzone)
         self.dropped = False
         self.ff_id = -1
         self.resync()
@@ -333,14 +348,14 @@ class Pad:
             self.fd = -1
 
 
-def scan_pads(known, swap_xy=False):
+def scan_pads(known, swap_xy=False, deadzone=0):
     """Open gamepads not in ``known`` (path -> Pad). Returns new pads."""
     found = []
     for path in sorted(glob.glob("/dev/input/event*")):
         if path in known:
             continue
         try:
-            pad = Pad(path, swap_xy)
+            pad = Pad(path, swap_xy, deadzone)
         except OSError:
             continue
         if pad.is_gamepad:
@@ -353,8 +368,9 @@ def scan_pads(known, swap_xy=False):
 class PadReader:
     """Follows every gamepad; the one used most recently drives the output."""
 
-    def __init__(self, swap_xy=False, verbose=True):
+    def __init__(self, swap_xy=False, verbose=True, deadzone=0):
         self.swap_xy = swap_xy
+        self.deadzone = deadzone
         self.verbose = verbose
         self.pads = {}
         self.active = None
@@ -366,7 +382,7 @@ class PadReader:
 
     def rescan(self):
         self.last_scan = time.monotonic()
-        for pad in scan_pads(self.pads, self.swap_xy):
+        for pad in scan_pads(self.pads, self.swap_xy, self.deadzone):
             self.pads[pad.path] = pad
             self.log("gamepad: %s (%04x:%04x, %s)%s" % (
                 pad.name, pad.vendor, pad.product, pad.path,
@@ -1291,7 +1307,7 @@ def cmd_run(args):
         signal.signal(s, _on_signal)
     restore = []
     sink = None
-    reader = PadReader(swap_xy=args.swap_xy)
+    reader = PadReader(swap_xy=args.swap_xy, deadzone=args.deadzone)
     Status.reset(state="starting", link="", mode=args.mode, input_seen=0, no_input=0,
                  delivered=0, input="", pad="", rumble_on=0 if args.no_rumble else 1)
     rumble_test = rumble_test_path()
@@ -1372,7 +1388,7 @@ def cmd_run(args):
 
 
 def cmd_test(args):
-    reader = PadReader(swap_xy=args.swap_xy)
+    reader = PadReader(swap_xy=args.swap_xy, deadzone=args.deadzone)
     reader.rescan()
     if not reader.pads:
         print("No gamepad found. If you're not root, try sudo. In Game Mode, "
@@ -1649,6 +1665,13 @@ def cmd_uninstall(args):
     return 0
 
 
+def deadzone_pct(text):
+    v = int(text)
+    if not 0 <= v <= 50:
+        raise argparse.ArgumentTypeError("dead zone must be 0-50")
+    return v
+
+
 def build_parser():
     p = argparse.ArgumentParser(description="Use the Steam Deck as a wired USB gamepad.")
     p.add_argument("--version", action="version", version=VERSION)
@@ -1662,10 +1685,13 @@ def build_parser():
     run.add_argument("--no-rumble", action="store_true", help="ignore rumble from the PC")
     run.add_argument("--invert-triggers", action="store_true",
                      help="hid mode: flip L2/R2 if the PC reads them as pressed at rest")
+    run.add_argument("--deadzone", type=deadzone_pct, default=0, metavar="PERCENT",
+                     help="stick dead zone, 0-50%% of the stick's reach (default 0 = off)")
     run.add_argument("-v", "--verbose", action="store_true", help="print every input change")
     run.set_defaults(func=cmd_run)
     test = sub.add_parser("test", help="show the input Deckrolla reads")
     test.add_argument("--swap-xy", action="store_true")
+    test.add_argument("--deadzone", type=deadzone_pct, default=0, metavar="PERCENT")
     test.set_defaults(func=cmd_test)
     sub.add_parser("check", help="diagnose the setup").set_defaults(func=cmd_check)
     sub.add_parser("install", help="install for launching from Game Mode") \
